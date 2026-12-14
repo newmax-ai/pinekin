@@ -131,6 +131,27 @@ it('加载的合成日志存在相同原生 ID 时不提供匹配，断开重复
   await browser.disconnect(duplicate)
   expect(browser.linkedEntries(new Set([key])).get(key)?.id).toBe(first.id)
 })
+it('中心续页绑定快照和折叠位置，长消息显式标出节选', async () => {
+  texts.get(b)!.messages.push(...Array.from({ length: 26 }, () => user('长'.repeat(2050))))
+  const page = await relay.segment(a, b, 0)
+  expect(page.next).toBe(25); expect(page.messages[1].clipped).toBe(true)
+  expect((await relay.segment(a, b, 25, page.snapshot)).messages[0].number).toBe(27)
+  texts.get(b)!.snapshot = 'new'
+  await expect(relay.segment(a, b, 25, page.snapshot)).rejects.toThrow('变化')
+})
+it('对话中心只列授权连通组，当两侧原文前缀均匹配时才折叠迁入部分', async () => {
+  const groups = await relay.groups()
+  expect(groups).toHaveLength(1)
+  expect(groups[0].map(node => node.entry.id)).toEqual([a, b])
+  expect(JSON.stringify(groups)).not.toContain('原问题')
+  expect(await relay.segment(a, b, 0)).toMatchObject({ folded: 1, messages: [{ number: 2, content: '新问题' }] })
+  texts.get(a)!.messages[0] = user('另一个问题')
+  expect((await relay.segment(a, b, 0)).folded).toBe(0)
+  await expect(relay.segment(a, c, 0)).rejects.toThrow()
+  entries.delete(a)
+  expect(await relay.groups()).toEqual([])
+  await expect(relay.segment(a, b, 0)).rejects.toThrow()
+})
 it('迁移时间线跨跳展示，解除中间关联后隔离剩余分支', async () => {
   entries.get(c)!.source = 'newmax'
   await links.record(texts.get(b)!, 'newmax', c, randomUUID())

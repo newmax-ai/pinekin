@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { buildHandoff } from '../core/handoff'
 import { entryIdSchema, sourceNames, type SourceEntry } from '../core/sources'
-import type { RelayEvent, RelayItem, RelayPreview } from '../core/source-actions'
+import type { ConversationNode, ConversationSegment, RelayEvent, RelayItem, RelayPreview } from '../core/source-actions'
 import { relayBrief } from '../core/relay-brief'
 import { ConversationLinks, digest, type Link } from './conversation-links'
 import type { SourceBrowser } from './source-browser'
@@ -99,6 +99,55 @@ export class RelayService {
     const { key, links } = await this.relations(id)
     const loaded = this.deps.source.linkedEntries(new Set(links.map(link => key === link.origin ? link.target : link.origin)))
     return links.map(link => describe(link, link.origin === key, loaded.get(link.origin === key ? link.target : link.origin)))
+  }
+  async groups(): Promise<ConversationNode[][]> {
+    const links = await this.deps.links.allLinks()
+    if (!links.length) return []
+    const entries = this.deps.source.linkedEntries(new Set(links.flatMap(l => [l.origin, l.target])))
+    const children = new Map<string, Link[]>(), incoming = new Map<string, Link>()
+    for (const link of links) {
+      if (entries.get(link.origin)?.source !== link.from || entries.get(link.target)?.source !== link.to) continue
+      if (!children.has(link.origin)) children.set(link.origin, [])
+      children.get(link.origin)!.push(link); incoming.set(link.target, link)
+    }
+    const groups: ConversationNode[][] = []
+    for (const key of children.keys()) {
+      if (incoming.has(key)) continue
+      const group: ConversationNode[] = [], queue = new Set([key])
+      for (const current of queue) {
+        const edge = incoming.get(current)
+        group.push({ entry: entries.get(current)!, parentId: edge && entries.get(edge.origin)!.id, manual: !!edge?.manualTarget })
+        for (const child of children.get(current) ?? []) queue.add(child.target)
+      }
+      groups.push(group)
+    }
+    return groups.sort((a, b) => b[0].entry.updatedAt.localeCompare(a[0].entry.updatedAt))
+  }
+  async segment(root: string, id: string, offset: number, snapshot?: string, guard: Guard = () => {}): Promise<ConversationSegment> {
+    const locate = async () => {
+      const node = (await this.groups()).find(group => group[0].entry.id === root)?.find(item => item.entry.id === id)
+      if (!node) throw new Error('会话已断开或不属于当前对话。')
+      guard(); return node
+    }
+    const node = await locate(), source = this.deps.source
+    const input = await source.transfer(id, guard)
+    if (input.sessionKey !== source.sessionKeyFor(node.entry) || (offset && !snapshot)) throw new Error(changed)
+    let folded = 0
+    if (node.parentId && !node.manual && input.sessionKey) {
+      const link = await this.deps.links.incoming(input.sessionKey)
+      const parent = await source.transfer(node.parentId, guard)
+      if (link && parent.sessionKey === link.origin && [input, parent].every(item => item.messages.length >= link.count && digest(item.messages, link.count) === link.digest)) folded = link.count
+    }
+    const current = await locate()
+    if (current.parentId !== node.parentId || current.manual !== node.manual || source.sessionKeyFor(current.entry) !== input.sessionKey) throw new Error(changed)
+    const revision = `${input.snapshot}:${folded}`
+    if (snapshot !== undefined && revision !== snapshot) throw new Error(changed)
+    const start = folded + offset
+    const messages = input.messages.slice(start, start + 25).map(({ role, content }, i) => {
+      const excerpt = Array.from(content.slice(0, 4096)).slice(0, 2048).join('')
+      return { number: start + i + 1, role, content: excerpt, clipped: excerpt.length !== content.length }
+    })
+    return { messages, snapshot: revision, folded, next: start + messages.length < input.messages.length ? offset + messages.length : undefined }
   }
   async timeline(id: string): Promise<RelayEvent[]> {
     const source = this.deps.source, key = source.sessionKeyFor(await source.getEntry(id))
@@ -265,6 +314,16 @@ export function registerRelayIpc<Event>(deps: {
   service: RelayService; assertSender(event: Event): void
   handle(name: string, fn: (event: Event, ...args: unknown[]) => Promise<unknown>): void
 }) {
+  deps.handle('pinekin:relay-groups', async (event, ...args) => {
+    deps.assertSender(event)
+    if (args.length) throw new Error('无效的分组参数。')
+    const result = await deps.service.groups(); deps.assertSender(event); return result
+  })
+  deps.handle('pinekin:relay-segment', async (event, ...args) => {
+    const guard = () => deps.assertSender(event); guard()
+    const [root, id, offset, snapshot] = z.tuple([entryIdSchema, entryIdSchema, z.number().int().min(0).max(100000), z.string().max(1024).optional()]).parse(args)
+    const result = await deps.service.segment(root, id, offset, snapshot, guard); guard(); return result
+  })
   deps.handle('pinekin:relay-prepare-pair', async (event, ...args) => {
     const guard = () => deps.assertSender(event)
     guard()

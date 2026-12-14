@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { browsableSources, sameSourceSnapshot, sourceNames, workspaceName, type BrowsableSource, type SourceConnection, type SourceContent, type SourceEntry, type SourcePage, type SourceReadCursor } from '../../core/sources'
 import { ConnectSourcesDialog } from './components/ConnectSourcesDialog'
 import { SourceSearchDialog } from './components/SourceSearchDialog'
+import { ConversationHub } from './components/ConversationHub'
 import { SourceActions, type SourceActionFeedback } from './components/SourceActions'
 import { SourceReadNotice } from './components/SourceReadNotes'
 import { SourceUpdatePill } from './components/SourceUpdatePill'
@@ -75,6 +76,7 @@ export function SourceApp() {
   const moreRequest = useRef<number | undefined>(undefined)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [hubOpen, setHubOpen] = useState(false)
   const [connecting, setConnecting] = useState(false)
   const [connectionNotice, setConnectionNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -469,6 +471,7 @@ export function SourceApp() {
         </div>
         <ScrollArea className="sidebar-section">
           <button className="nav-item" aria-haspopup="dialog" disabled={busy || !loaded} onClick={openConnections}><span><DesignIcon name="plus" /><FadeText text="连接 App" /></span></button>
+          {window.staithe.sourceActions?.conversationGroups && window.staithe.sourceActions.conversationSegment && <button className="nav-item" aria-haspopup="dialog" disabled={busy || !loaded} onClick={() => setHubOpen(true)}><span><DesignIcon name="link" /><FadeText text="跨 App 对话" /></span></button>}
           <div className="nav-label sources-label">会话来源</div>
           <button className={`nav-item ${source === 'all' ? 'active' : ''}`} aria-pressed={source === 'all'} onClick={() => navigate({ source: 'all', selected: undefined })}><span><DesignIcon name="archive" /><FadeText text="所有会话" /></span><span className="count">{countLabel(page.connections)}</span></button>
           {connectedSources.map(id => <button key={id} className={`nav-item ${source === id ? 'active' : ''}`} aria-pressed={source === id} onClick={() => navigate({ source: id, selected: undefined })}>
@@ -562,6 +565,7 @@ export function SourceApp() {
       {(error || connectionNotice) && !searchOpen && !connecting && <div className="toast" role="alert"><DesignIcon name="info" /><span>{error || connectionNotice}</span><DsButton onClick={openConnections}>检查连接</DsButton><DsButton variant="ghost" size="small" iconOnly iconRelaxed aria-label="关闭提示" onClick={() => { setError(''); setConnectionNotice('') }}><DesignIcon name="close" /></DsButton></div>}
       </main>
     </div>
+    <DsDialogPresence>{hubOpen && <ConversationHub onDismiss={() => setHubOpen(false)} onSelect={entry => { navigate({ source: entry.source, workspace: undefined, selected: entry }); setHubOpen(false) }} />}</DsDialogPresence>
     <DsDialogPresence>{searchOpen && <SourceSearchDialog source={source} query={query} revision={reload + catalogVersion} onQueryChange={setQuery} inputRef={search} returnFocus={searchTrigger.current}
       onDismiss={() => setSearchOpen(false)} onSelect={entry => { navigate({ selected: entry }); setSearchOpen(false) }} getEmptyAction={emptyAction} />}</DsDialogPresence>
     <DsDialogPresence>{connecting && <ConnectSourcesDialog connections={page.connections} returnFocus={connectionTrigger.current}

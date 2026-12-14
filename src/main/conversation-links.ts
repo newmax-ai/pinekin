@@ -114,6 +114,7 @@ export class ConversationLinks {
         manualTarget: { count: b.count, digest: b.digest } })
     }, guard)
   }
+  async allLinks() { await this.pending; return this.read() }
   async conversation(endpoint: string) {
     await this.pending
     const links = await this.read()

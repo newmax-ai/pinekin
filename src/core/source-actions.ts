@@ -26,7 +26,14 @@ export interface RelayEvent {
 }
 export interface PairSide { app: string; title: string; workspace?: string; count: number }
 export interface PairPreview { token: string; left: PairSide; right: PairSide }
+export interface ConversationNode { entry: import('./sources').SourceEntry; parentId?: string; manual?: boolean }
+export interface ConversationSegment {
+  folded: number; snapshot: string; next?: number
+  messages: { number: number; role: string; content: string; clipped: boolean }[]
+}
 export interface RelayAPI {
+  conversationGroups?(): Promise<ConversationNode[][]>
+  conversationSegment?(root: string, id: string, offset: number, snapshot?: string): Promise<ConversationSegment>
   preparePair?(id: string, other: string): Promise<PairPreview>
   linkPair?(id: string, token: string): Promise<void>
   relayTimeline?(id: string): Promise<RelayEvent[]>

@@ -169,6 +169,12 @@ macTest('关联会话：合成两端保存增量，定位请求不推进，人�
   expect((await links.incoming(key))?.targetConfirmed).toBeUndefined()
   await page.getByRole('button', { name: '确认对方已收到' }).click()
   await expect.poll(async () => (await links.incoming(key))?.targetConfirmed?.count).toBe(3)
+  await page.getByRole('button', { name: '关闭关联会话' }).click()
+  await page.getByRole('button', { name: '跨 App 对话' }).click()
+  await page.getByRole('button', { name: /一次跨工具.*NewMax.*Codex/ }).click()
+  const center = page.getByRole('dialog', { name: '跨 App 对话' })
+  await expect(center.getByText('只带回这条新消息', { exact: true })).toBeVisible()
+  await expect(center.getByText('整理项目方案，保留已有结论。', { exact: true })).toHaveCount(1)
 })
 
 test('读取说明收进更多菜单，正常阅读不显示报告，关闭后恢复焦点和阅读位置', async () => {

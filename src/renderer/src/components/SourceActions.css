@@ -14,6 +14,12 @@
 .source-copy-label > span { grid-area: 1 / 1; }
 .source-copy-size { visibility: hidden; pointer-events: none; }
 .ds-dialog:has(.source-target-body) { width: 520px; }
+.ds-dialog:has(.conversation-hub) { width: min(720px, calc(100vw - 64px)); }
+.conversation-hub input { width: 100%; border: 1px solid var(--ds-divider); margin-bottom: 16px; }
+.conversation-hub section { padding-top: 16px; border-top: 1px solid var(--ds-divider); }
+.conversation-hub .source-target-destination-title { overflow-wrap: anywhere; }
+.conversation-hub .source-target-setting { margin: 12px 0; }
+.conversation-hub :is(p, input).source-target-setting-path:not([hidden]) { font-family: inherit; }
 .source-target-body { padding: 0 24px; overflow: auto; min-height: 0; }
 .source-target-body[data-mode='continue'] { padding-bottom: 24px; }
 .source-target-description { margin: 0 0 14px; color: var(--ds-text-secondary); font-size: var(--ds-text-sm); line-height: 1.7; }
