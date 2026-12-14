@@ -203,6 +203,20 @@ export class NewMaxTarget {
       return { app: 'NewMax', link, status: committed.status, receipt: record.requestId, threadId: committed.conversationId, messageCount: committed.messageCount, ...opened }
     } finally { this.working = false }
   }
+  async reopen(raw: string, threadId: string, guard: () => void) {
+    guard()
+    const receipt = z.uuid().parse(raw)
+    const record = recordSchema.parse(await optionalJson(join(this.options.storePath, 'newmax-transfer-receipts', `${receipt}.json`)))
+    const endpoint = await this.selected(); guard()
+    if (record.requestId !== receipt || record.dataPath !== endpoint.dataPath) throw new Error('回执与当前授权位置不一致。')
+    const read = readSchema.parse(await requestNewMax(endpoint, { action: 'read', receipt }))
+    if (read.receipt !== receipt || read.conversationId !== threadId) throw new Error('回执与关联会话不一致。')
+    sameEndpoint(endpoint, await this.selected()); guard()
+    const response = z.object({ opened: z.boolean() }).parse(await requestNewMax(endpoint, { action: 'open', receipt }))
+    guard()
+    if (!response.opened) throw new Error('NewMax 未确认选中目标，请手动定位。')
+    return { status: 'selected' as const, app: 'NewMax' }
+  }
   async rollback(receipt: string, assertAllowed = () => {}) {
     assertAllowed()
     const raw = await optionalJson(join(this.options.storePath, 'newmax-transfer-receipts', `${z.uuid().parse(receipt)}.json`))

@@ -196,7 +196,7 @@ describe('会话操作以接续文件为主，原会话查看与文本导出为�
     await waitFor(() => expect(api.continueInTarget).toHaveBeenCalledWith(props.entryId, 'newmax', { kind: 'standalone' }))
     expect(api.inspectTarget).toHaveBeenCalledWith('newmax', 'automatic')
     expect(api.inspectCodexTarget).not.toHaveBeenCalled(); expect(api.continueInCodex).not.toHaveBeenCalled()
-    expect(screen.getByRole('status').textContent).toContain('已请求 NewMax 打开')
+    expect(screen.getByRole('status').textContent).toContain('NewMax 已确认选中会话')
   })
   it('NewMax 目的地使用已有工作区语义，不提供任意文件夹创建入口', async () => {
     const api = enableTarget()

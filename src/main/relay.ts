@@ -15,6 +15,7 @@ interface Dependencies {
   source: Pick<SourceBrowser, 'getEntry' | 'sessionKeyFor' | 'linkedEntries' | 'transfer'>
   openOriginal: SourceActions['openOriginal']
   canOpen(entry: SourceEntry): Promise<boolean>
+  newmax?: { configured(): Promise<boolean>; reopen(receipt: string, threadId: string, guard: Guard): Promise<{ status: 'selected'; app: string }> }
   save(text: string, guard: () => Promise<void>): Promise<boolean>
 }
 interface Plan {
@@ -178,7 +179,9 @@ export class RelayService {
     const size = received ? received.count - received.start : 0
     const repeated = !!received && size > 0 && current.count >= size &&
       digest(local.messages.slice(prior.count, prior.count + size), size) === digest(peer.messages.slice(received.start, received.count), size)
-    const canOpen = await this.deps.canOpen(pair.peer)
+    const canOpen = pair.peer.source === 'newmax' && this.deps.newmax
+      ? origin && !link.manualTarget && !!pair.peer.sourceSessionId && await this.deps.newmax.configured().catch(() => false)
+      : await this.deps.canOpen(pair.peer)
     guard()
     if (generation !== this.generation) throw new Error(changed)
     const token = randomUUID(), now = Date.now()
@@ -224,6 +227,10 @@ export class RelayService {
   open(id: string, token: string, guard: Guard = () => {}) {
     return this.execute(id, token, guard, false, async (plan, _, peer, check) => {
       if (!plan.canOpen) throw new Error('此会话不支持定位，请手动打开。')
+      if (peer.source === 'newmax' && this.deps.newmax) {
+        if (!plan.origin || plan.link.manualTarget || !peer.sourceSessionId) throw new Error('请在 NewMax 手动定位。')
+        return this.deps.newmax.reopen(plan.link.receipt, peer.sourceSessionId, check)
+      }
       return this.deps.openOriginal(peer.id, check)
     })
   }

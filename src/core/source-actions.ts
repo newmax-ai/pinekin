@@ -33,7 +33,7 @@ export interface RelayAPI {
   exportBrief?(id: string, token: string): Promise<boolean>
   listRelay(id: string): Promise<RelayItem[]>
   previewRelay(id: string, ref: string): Promise<RelayPreview>
-  openRelay(id: string, token: string): Promise<{ status: 'requested'; app: string }>
+  openRelay(id: string, token: string): Promise<{ status: 'requested' | 'selected'; app: string }>
   exportRelay(id: string, token: string): Promise<boolean>
   confirmRelay(id: string, token: string): Promise<void>
   unlinkRelay(id: string, ref: string): Promise<void>

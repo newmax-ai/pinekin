@@ -72,6 +72,17 @@ async function configure() {
   await target.configure(preview!.token!, guard)
 }
 
+  it('按回执返回已有目标必须核对会话 ID，不再创建或走系统深链', async () => {
+    await configure()
+    const first = await target.continue('entry', transfer, async () => {})
+    calls.length = 0
+    await expect(target.reopen(first.receipt, randomUUID(), guard)).rejects.toThrow('不一致')
+    expect(calls).not.toContain('open')
+    expect(await target.reopen(first.receipt, first.threadId, guard)).toEqual({ status: 'selected', app: 'NewMax' })
+    failOpen = true
+    await expect(target.reopen(first.receipt, first.threadId, guard)).rejects.toThrow('未确认')
+    expect(calls).not.toContain('commit')
+  })
   it('正式能力探测后配置，Pinekin 只保存授权数据根，不保存端点令牌或写 NewMax 数据库', async () => {
     await configure()
     expect(await target.configured()).toBe(true)

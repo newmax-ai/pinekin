@@ -5,7 +5,8 @@ import { RelayDialog } from './RelayDialog'
 import { McpDialog } from './McpDialog'
 import type { McpAPI } from '../../../core/source-actions'
 import { buildSourceTranscript } from '../../../core/source-transcript'
-import { DsButton, DesignIcon, DsDialogPresence } from './ui'
+import { DsButton, DesignIcon, DsDialogPresence, DsDialog, DsDialogHeader } from './ui'
+import { handoffRoutes, nativeOutcome, type RouteId } from '../../../core/handoff-router'
 import { SourceTargetDialog } from './SourceTargetDialog'
 import { SourceReadNotesDialog } from './SourceReadNotes'
 import { DsMenu } from './DsMenu'
@@ -23,6 +24,8 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
   const [capabilities, setCapabilities] = useState<{ id: string; value?: SourceActionCapabilities; error?: string }>()
   const [attempt, setAttempt] = useState(0)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [routerId, setRouterId] = useState<string>()
+  const routerTrigger = useRef<HTMLButtonElement>(null)
   const [readingNotesId, setReadingNotesId] = useState<string>()
   const [relayId, setRelayId] = useState<string>()
   const [shareId, setShareId] = useState<string>()
@@ -52,6 +55,18 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
   const transcript = useMemo(() => content ? buildSourceTranscript(content, snapshotNotice) : undefined, [content, snapshotNotice])
   const busy = busyId === entryId
   const hasMessages = !!content?.session.messages.length
+  const routes = capability?.value && relay ? handoffRoutes(capability.value, {
+    relay: !!(capability.value.hasRelay || api?.preparePair && api.linkPair), native: !!api?.continueInTarget,
+    share: !!(api?.mcpGrant && api.mcpStatus && api.mcpStop), file: !!(api?.prepareHandoffFile && api.deliverHandoffFile && api.discardHandoffFile),
+  }) : []
+  function route(id: RouteId) {
+    if (disabled || busy || currentId.current !== entryId) return
+    setRouterId(undefined)
+    if (id === 'native') chooseTarget('continue')
+    else if (id === 'share') setShareId(entryId)
+    else if (id === 'file') void run('handoff-save')
+    else setRelayId(entryId)
+  }
   const status = feedback?.id === entryId ? feedback : undefined
 
   function releaseFile() {
@@ -126,7 +141,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
     return () => document.removeEventListener('pointerdown', outside)
   }, [menuOpen])
   useEffect(() => { closeTarget() }, [entryId])
-  useEffect(() => { setReadingNotesId(undefined); setRelayId(undefined); setShareId(undefined) }, [entryId, disabled, !!content])
+  useEffect(() => { setReadingNotesId(undefined); setRelayId(undefined); setShareId(undefined); setRouterId(undefined) }, [entryId, disabled, !!content])
   useEffect(() => { if (disabled) { setMenuOpen(false); closeTarget() } }, [disabled])
   function closeTarget() { targetEpoch.current += 1; setTargetMode(undefined) }
   function chooseTarget(mode: 'continue' | 'configure') { targetEpoch.current += 1; setMenuOpen(false); setFeedback(undefined); setTargetMode(mode) }
@@ -185,6 +200,8 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
     <div className="source-actions-buttons" aria-busy={disabled || busy || (!!api && !capability)}>
       <DsButton ref={trigger} aria-label="更多会话操作" aria-haspopup="menu" aria-expanded={menuOpen} disabled={disabled || busy || !content}
         variant="tertiary" iconOnly iconRelaxed onClick={() => setMenuOpen(value => !value)}><DesignIcon name="more" /></DsButton>
+      {routes.length > 1 && <DsButton ref={routerTrigger} aria-haspopup="dialog" disabled={disabled || busy || !hasMessages}
+        onClick={() => { setMenuOpen(false); setRouterId(entryId) }}>在其他 App 继续</DsButton>}
       {api && <DsButton variant="primary" aria-label={copied?.id === entryId ? '已复制' : handoffLabel} title={`${saveHandoff ? '保存' : '复制'}包含完整可读历史的通用 Markdown 文件；原附件需另行添加`}
         disabled={disabled || busy} onClick={() => void run(saveHandoff ? 'handoff-save' : 'handoff-copy')}>
         <span className="source-copy-label"><span className="source-copy-size" aria-hidden="true">{handoffLabel}</span>
@@ -214,6 +231,15 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
         <button role="menuitem" aria-haspopup="dialog" onClick={() => { setMenuOpen(false); setReadingNotesId(entryId) }}><DesignIcon name="info" size={16} />读取说明</button>
       </div>
     </DsMenu>
+    {routerId === entryId && !disabled && content && <DsDialog titleId="route-title" busy={false} onDismiss={() => setRouterId(undefined)} returnFocus={routerTrigger.current}>
+      <DsDialogHeader titleId="route-title" title="在其他 App 继续" onDismiss={() => setRouterId(undefined)} />
+      <div className="source-target-body" data-mode="continue">
+        <p className="source-target-description">选择接续方式。不会自动发送消息或授予权限。</p>
+        <div className="source-target-list">{routes.map(item => <button className="source-target-card" key={item.id} onClick={() => route(item.id)}>
+          <span>{item.label}</span><span className="source-target-card-detail">{item.detail}</span>
+        </button>)}</div>
+      </div>
+    </DsDialog>}
     <DsDialogPresence>{shareId === entryId && api && content && capability?.value?.shareWorkspace && !disabled && <McpDialog key={entryId} id={entryId} title={content.session.title} workspace={capability.value.shareWorkspace} api={api as McpAPI} returnFocus={trigger.current} onDismiss={() => setShareId(undefined)} />}</DsDialogPresence>
     <DsDialogPresence>{relayId === entryId && relay && content && !disabled && <RelayDialog key={entryId} id={entryId} api={relay} returnFocus={trigger.current}
       onDismiss={changed => { if (currentId.current === entryId) { setRelayId(undefined); if (changed) setAttempt(value => value + 1) } }} />}</DsDialogPresence>
@@ -227,7 +253,8 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
       onComplete={result => {
         if (currentId.current === entryId && targetEpoch.current === epoch) {
           closeTarget()
-          const text = result.opened ? `${result.status === 'existing' ? '已复用' : '已创建并核验'} ${result.messageCount} 条文本历史，已请求 ${result.app} 打开。`
+          const outcome = nativeOutcome(result)
+          const text = result.opened ? `${result.status === 'existing' ? '已复用' : '已创建并核验'} ${result.messageCount} 条文本历史，${outcome === 'selected' ? `${result.app} 已确认选中会话` : `已请求 ${result.app} 打开`}。`
             : `${result.status === 'existing' ? '已复用' : '已创建'} ${result.messageCount} 条文本历史，但未能打开 ${result.app}：${result.error ?? '未确认打开'}。再次接续可重试，不会重复创建。`
           const link = result.link === 'saved' ? '已在本机关联会话。' : result.link === 'failed' ? '本地关联未保存，无法识别新增文本。' : ''
           if (result.link === 'saved') setCapabilities(previous => previous?.id === entryId && previous.value ? { id: entryId, value: { ...previous.value, hasRelay: true } } : previous)

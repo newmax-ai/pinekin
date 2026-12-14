@@ -196,7 +196,7 @@ else {
       targets: () => nativeTargets.list(),
       platform: process.platform,
     })
-    relay = new RelayService({ links, source: sourceBrowser,
+    relay = new RelayService({ links, source: sourceBrowser, newmax: newmaxTarget,
       canOpen: async entry => (await sourceActions.inspectOriginal(entry)).state.available,
       openOriginal: (id, guard) => sourceActions.openOriginal(id, guard),
       save: (text, guard) => saveHandoffFile(text, async () => {

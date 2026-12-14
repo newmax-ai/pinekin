@@ -84,8 +84,10 @@ export function RelayDialog({ id, api, onDismiss, returnFocus }: {
               {!conflict && plan.count > 0 && api.exportBrief && <DsButton disabled={busy} title="仅摘录近期原文和决策、待办线索，不代替完整交接" onClick={() => void run(async () => {
                 if (await api.exportBrief!(id, plan.token)) setNotice('摘录已保存，不改变交接进度。')
               })}>保存本地摘录</DsButton>}
+              {!conflict && !plan.canOpen && <span className="source-target-description">请在 {plan.app} 手动定位这条会话。</span>}
               {!conflict && plan.canOpen && <DsButton disabled={busy} onClick={() => void run(async () => {
-                const result = await api.openRelay(id, plan.token); setNotice(`已请求 ${result.app} 打开会话，未发送文件。`)
+                const result = await api.openRelay(id, plan.token)
+                setNotice(result.status === 'selected' ? `${result.app} 已确认选中会话，未发送文件。` : `已请求 ${result.app} 打开会话，未发送文件。`)
               })}>打开 {plan.app} 会话</DsButton>}
               {pending && <DsButton variant="primary" disabled={busy} onClick={() => void run(async () => {
                 await api.confirmRelay(id, pending.token); choose(); setNotice('已按你的确认记录本次交接。')
