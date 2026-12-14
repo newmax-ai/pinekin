@@ -118,17 +118,18 @@ describe('显式保存完整接续文件', () => {
 describe('文件交接具名 IPC', () => {
   it('只注册文件通道，拒绝附加目标参数，每个阶段验证主窗口', async () => {
     const handlers = new Map<string, (event: object, ...args: unknown[]) => Promise<unknown>>()
-    const service = { prepareDelta: vi.fn(), prepare: vi.fn().mockResolvedValue({ token: 'test' }),
+    const service = { prepareBrief: vi.fn(), prepareDelta: vi.fn(), prepare: vi.fn().mockResolvedValue({ token: 'test' }),
       deliver: vi.fn().mockResolvedValue({ status: 'file-copied' }), discard: vi.fn() }
     const assertSender = vi.fn(), event = {}
     registerHandoffIpc({ handle: (name, handler) => { handlers.set(name, handler) }, assertSender, service })
-    expect([...handlers.keys()]).toEqual(['pinekin:handoff-file-prepare', 'pinekin:handoff-file-prepare-delta', 'pinekin:handoff-file-deliver', 'pinekin:handoff-file-discard'])
+    expect([...handlers.keys()]).toEqual(['pinekin:handoff-file-prepare', 'pinekin:handoff-file-prepare-delta', 'pinekin:handoff-file-brief', 'pinekin:handoff-file-deliver', 'pinekin:handoff-file-discard'])
     const call = (name: string, ...args: unknown[]) => handlers.get(`pinekin:handoff-file-${name}`)!(event, ...args)
     await call('prepare', 'id'); await call('deliver', 'token', 'copy-file'); await call('discard', 'token')
     expect(service.prepare).toHaveBeenCalledWith('id', expect.any(Function))
     expect(service.deliver).toHaveBeenCalledWith('token', 'copy-file', expect.any(Function))
     expect(service.discard).toHaveBeenCalledWith('token')
     await expect(call('prepare', 'id', 'codex')).rejects.toThrow('参数')
+    await expect(call('brief', 'id', 'fake body')).rejects.toThrow('参数')
     await expect(call('deliver', 'token', 'copy-file', '/path')).rejects.toThrow('参数')
     await expect(call('discard', 'token', '/path')).rejects.toThrow('参数')
     assertSender.mockImplementation(() => { throw new Error('拒绝子 frame') })

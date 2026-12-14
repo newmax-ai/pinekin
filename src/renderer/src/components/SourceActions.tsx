@@ -3,6 +3,7 @@ import type { SourceContent } from '../../../core/sources'
 import type { RelayAPI, SourceActionCapabilities } from '../../../core/source-actions'
 import { RelayDialog } from './RelayDialog'
 import { McpDialog } from './McpDialog'
+import { BriefDialog } from './BriefDialog'
 import type { McpAPI } from '../../../core/source-actions'
 import { buildSourceTranscript } from '../../../core/source-transcript'
 import { DsButton, DesignIcon, DsDialogPresence, DsDialog, DsDialogHeader } from './ui'
@@ -25,6 +26,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
   const [attempt, setAttempt] = useState(0)
   const [menuOpen, setMenuOpen] = useState(false)
   const [routerId, setRouterId] = useState<string>()
+  const [briefId, setBriefId] = useState<string>()
   const routerTrigger = useRef<HTMLButtonElement>(null)
   const [readingNotesId, setReadingNotesId] = useState<string>()
   const [relayId, setRelayId] = useState<string>()
@@ -57,6 +59,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
   const hasMessages = !!content?.session.messages.length
   const routes = capability?.value && relay ? handoffRoutes(capability.value, {
     relay: !!(capability.value.hasRelay || api?.preparePair && api.linkPair), native: !!api?.continueInTarget,
+    brief: !!api?.prepareContextBrief,
     share: !!(api?.mcpGrant && api.mcpStatus && api.mcpStop), file: !!(api?.prepareHandoffFile && api.deliverHandoffFile && api.discardHandoffFile),
   }) : []
   function route(id: RouteId) {
@@ -64,6 +67,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
     setRouterId(undefined)
     if (id === 'native') chooseTarget('continue')
     else if (id === 'share') setShareId(entryId)
+    else if (id === 'brief') setBriefId(entryId)
     else if (id === 'file') void run('handoff-save')
     else setRelayId(entryId)
   }
@@ -141,7 +145,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
     return () => document.removeEventListener('pointerdown', outside)
   }, [menuOpen])
   useEffect(() => { closeTarget() }, [entryId])
-  useEffect(() => { setReadingNotesId(undefined); setRelayId(undefined); setShareId(undefined); setRouterId(undefined) }, [entryId, disabled, !!content])
+  useEffect(() => { setReadingNotesId(undefined); setRelayId(undefined); setShareId(undefined); setRouterId(undefined); setBriefId(undefined) }, [entryId, disabled, !!content])
   useEffect(() => { if (disabled) { setMenuOpen(false); closeTarget() } }, [disabled])
   function closeTarget() { targetEpoch.current += 1; setTargetMode(undefined) }
   function chooseTarget(mode: 'continue' | 'configure') { targetEpoch.current += 1; setMenuOpen(false); setFeedback(undefined); setTargetMode(mode) }
@@ -231,6 +235,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
         <button role="menuitem" aria-haspopup="dialog" onClick={() => { setMenuOpen(false); setReadingNotesId(entryId) }}><DesignIcon name="info" size={16} />读取说明</button>
       </div>
     </DsMenu>
+    {briefId === entryId && !disabled && content && api && <BriefDialog key={entryId} id={entryId} api={api} close={() => setBriefId(undefined)} />}
     {routerId === entryId && !disabled && content && <DsDialog titleId="route-title" busy={false} onDismiss={() => setRouterId(undefined)} returnFocus={routerTrigger.current}>
       <DsDialogHeader titleId="route-title" title="在其他 App 继续" onDismiss={() => setRouterId(undefined)} />
       <div className="source-target-body" data-mode="continue">

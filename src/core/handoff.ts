@@ -20,6 +20,7 @@ export interface HandoffPacket {
 export interface PreparedHandoff { token: string }
 export interface HandoffDelivery { status: 'file-copied' | 'exported' | 'cancelled' }
 export interface HandoffAPI {
+  prepareContextBrief?(id: string): Promise<{ token: string; preview: string }>
   prepareHandoffFile?(id: string): Promise<PreparedHandoff>
   prepareDeltaFile?(id: string): Promise<PreparedHandoff>
   deliverHandoffFile?(token: string, action: HandoffAction): Promise<HandoffDelivery>

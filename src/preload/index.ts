@@ -15,6 +15,7 @@ const api: StaitheAPI = {
     read: (id, cursor) => ipcRenderer.invoke('pinekin:sources-read', id, cursor),
   },
   sourceActions: {
+    prepareContextBrief: id => ipcRenderer.invoke('pinekin:handoff-file-brief', id),
     prepareHandoffFile: id => ipcRenderer.invoke('pinekin:handoff-file-prepare', id),
     prepareDeltaFile: id => ipcRenderer.invoke('pinekin:handoff-file-prepare-delta', id),
     deliverHandoffFile: (token, action) => ipcRenderer.invoke('pinekin:handoff-file-deliver', token, action),

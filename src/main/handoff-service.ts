@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { contextBrief } from '../core/context-engine'
 import { z } from 'zod'
 import { entryIdSchema } from '../core/sources'
 import type { ConversationLinks } from './conversation-links'
@@ -9,10 +10,10 @@ interface Dependencies {
   transfer(id: string, assertAllowed: () => void): Promise<HandoffInput & { sessionKey?: string }>
   links?: Pick<ConversationLinks, 'delta'>
   copyFile(text: string, assertAllowed: () => Promise<void>): Promise<void>
-  save(text: string, assertAllowed: () => Promise<void>): Promise<boolean>
+  save(text: string, assertAllowed: () => Promise<void>, kind?: 'brief'): Promise<boolean>
   now?(): number
 }
-interface Draft { id: string; text: string; created: number }
+interface Draft { id: string; text: string; created: number; brief: boolean }
 const lifetime = 5 * 60_000
 
 /** 令牌只暂存内存；复制成功的文件由文件存储管理，不随令牌释放而失效。 */
@@ -35,7 +36,11 @@ export class HandoffService {
   }
   prepare(rawId: unknown, assertAllowed = () => {}) { return this.prepareFile(rawId, assertAllowed, false) }
   prepareDelta(rawId: unknown, assertAllowed = () => {}) { return this.prepareFile(rawId, assertAllowed, true) }
-  private async prepareFile(rawId: unknown, assertAllowed: () => void, delta: boolean): Promise<PreparedHandoff> {
+  async prepareBrief(rawId: unknown, assertAllowed = () => {}) {
+    const { token } = await this.prepareFile(rawId, assertAllowed, 'brief')
+    return { token, preview: this.draft(token).text }
+  }
+  private async prepareFile(rawId: unknown, assertAllowed: () => void, delta: boolean | 'brief'): Promise<PreparedHandoff> {
     const id = entryIdSchema.parse(rawId)
     if (this.preparing || this.delivering) throw new Error('正在准备或交付接续文件，请稍候。')
     this.preparing = true
@@ -45,14 +50,15 @@ export class HandoffService {
       this.prune()
       await this.authorized(id, guard)
       const transfer = await this.deps.transfer(id, guard)
-      const input = delta ? await this.deps.links?.delta(transfer) : transfer
+      const input = delta === true ? await this.deps.links?.delta(transfer) : transfer
       if (!input) throw new Error('本机尚未支持迁移后新增文本。')
       await this.authorized(id, guard)
       const created = this.now()
-      const result = buildHandoff(input, { entryId: id, createdAt: new Date(created).toISOString() })
+      const brief = delta === 'brief'
+      const text = brief ? contextBrief(input) : buildHandoff(input, { entryId: id, createdAt: new Date(created).toISOString() }).text
       const token = randomUUID()
       this.drafts.clear()
-      this.drafts.set(token, { id, text: result.text, created })
+      this.drafts.set(token, { id, text, created, brief })
       return { token }
     } finally { this.preparing = false }
   }
@@ -72,7 +78,7 @@ export class HandoffService {
     try {
       await authorized()
       if (action === 'export') {
-        const saved = await this.deps.save(draft.text, authorized)
+        const saved = draft.brief ? await this.deps.save(draft.text, authorized, 'brief') : await this.deps.save(draft.text, authorized)
         return { status: saved ? 'exported' : 'cancelled' }
       }
       await this.deps.copyFile(draft.text, authorized)

@@ -131,6 +131,19 @@ macTest('只读分享：打开不授权、显式授权后可撤销，不碰系�
   expect(await app.evaluate(() => (globalThis as unknown as { actionTest: State }).actionTest.copied)).toEqual([])
 })
 
+macTest('未关联的会话可先预览工作简报，确认后只保存预览内容', async () => {
+  await connect('NewMax')
+  await page.getByRole('button', { name: '在其他 App 继续' }).click()
+  await page.getByRole('button', { name: /预览工作简报/ }).click()
+  const preview = page.getByRole('dialog').locator('pre')
+  await expect(preview).toContainText('整理项目方案')
+  expect(await app.evaluate(() => (globalThis as unknown as { actionTest: State }).actionTest.saveCalls)).toBe(0)
+  const text = await preview.textContent()
+  await page.getByRole('button', { name: '保存工作简报' }).click()
+  await expect(page.getByText('工作简报已保存，未发送。')).toBeVisible()
+  expect(await readFile(output, 'utf8')).toBe(text)
+})
+
 macTest('手动关联已有会话需要预览和确认，不创建、不自动发送', async () => {
   await connect('NewMax'); await connect('Codex')
   await page.locator('.session-card').filter({ hasText: '合成 Codex 问题' }).first().click()

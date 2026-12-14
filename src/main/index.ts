@@ -180,8 +180,8 @@ else {
       transfer: (id, guard) => sourceBrowser.transfer(id, guard),
       copyFile: (text, guard) => copyHandoffFile(text, join(app.getPath('userData'), 'clipboard-handoffs'),
         data => clipboard.write([new ClipboardItem(data)]), guard),
-      save: (text, guard) => saveHandoffFile(text, async () => {
-        const result = await dialog.showSaveDialog(window!, { title: '导出完整接续文件', defaultPath: 'pinekin-handoff.md', filters: [{ name: 'Markdown', extensions: ['md'] }] })
+      save: (text, guard, kind) => saveHandoffFile(text, async () => {
+        const result = await dialog.showSaveDialog(window!, { title: kind === 'brief' ? '保存工作简报' : '导出完整接续文件', defaultPath: kind === 'brief' ? 'pinekin-brief.md' : 'pinekin-handoff.md', filters: [{ name: 'Markdown', extensions: ['md'] }] })
         return result.canceled ? null : result.filePath ?? null
       }, guard),
     })
