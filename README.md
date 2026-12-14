@@ -124,6 +124,8 @@ Windows 在日志来源浏览、阅读和保存完整接续文件之外，新增
 
 ## 开发与验证
 
+`npm run test:relay-lab` 在 macOS 上使用显式指定的开发构建和安装包做隔离双向回读，不访问日常会话；参数和未覆盖的窗口验收见[接续验证](docs/conversation-relay.md)。
+
 需要 Node.js 22.15+（建议 24.22）和 npm。SQLite 组件构建还需要 macOS Command Line Tools（仅合成协议测试）或 Windows x64 Visual Studio C++ Build Tools。首次测试／开发／构建会下载并核对固定版本 SQLite 官方源码，后续复用校验通过的缓存；应用运行时不下载，也不要求用户安装 SQLite。
 
 ```bash
