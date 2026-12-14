@@ -15,7 +15,7 @@
 
 ## P10 模型请求链路验收
 
-`npm run test:turn-lab` 要求 macOS、可用的 SQLite 只读组件和 PATH 中的 Codex CLI。使用临时 HOME、CODEX_HOME、合成 NewMax SQLite 库与只监听回环地址的测试端点。通过同一临时线程的三次 `turn/start`，核对来源随机标记不在首次输入中、MCP 结果按调用 ID 进入后续请求、增量工具不重发旧消息、撤权后新标记不可读。已发送的旧上下文不会从目标线程抹除。测试程序指定工具并回显标记，不证明真实模型理解、主动检索、桌面选中或真实用户授权。
+`npm run test:turn-lab` 要求 macOS、可用的 SQLite 只读组件和 PATH 中的 Codex CLI。使用临时 HOME、CODEX_HOME、合成 NewMax SQLite 库与只监听回环地址的测试端点。在测试目录内持久化一条线程，第一轮后关闭 App Server 并重新启动，使用 `thread/resume` 核对线程 ID、工作目录和此前的标记；Pinekin 的短期授权维持有效。通过同一线程的三次 `turn/start`，核对来源随机标记不在首次输入中、MCP 结果按调用 ID 进入后续请求、增量工具不重发旧消息、撤权后新标记不可读。已发送的旧上下文不会从目标线程抹除。测试程序指定工具并回显标记，不证明真实模型理解、主动检索、桌面选中或真实用户授权。
 
 ## P11 同项目多会话授权
 

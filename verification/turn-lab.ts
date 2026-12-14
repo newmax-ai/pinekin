@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline'
 import { zstdDecompressSync } from 'node:zlib'
 
 // 端点不知道测试标记，也不直接访问 MCP。它只能从 Codex 后续请求的工具返回值中取证。
-export async function startTurns(root: string, cwd: string, grant: { socket: string; token: string }) {
+export async function startTurns(root: string, cwd: string, grant: { socket: string; token: string }, resumeId?: string) {
   let before = '', output = '', tool = '', args = {}, callId = '', failure = '', count = 0
   let cursor: string | undefined
   const server = createServer(async (req, res) => {
@@ -90,9 +90,12 @@ required=true
   try {
     await request('initialize', { clientInfo: { name: 'pinekin_test', version: '0.1.0' }, capabilities: { experimentalApi: true } })
     child.stdin.write('{"method":"initialized"}\n')
-    const { thread } = await request('thread/start', { cwd, ephemeral: true, approvalPolicy: 'never', sandbox: 'read-only', modelProvider: 'lab' })
+    const options = { cwd, approvalPolicy: 'never', sandbox: 'read-only', modelProvider: 'lab' }
+    const { thread } = resumeId ? await request('thread/resume', { ...options, threadId: resumeId })
+      : await request('thread/start', { ...options, ephemeral: false })
+    if (thread.cwd !== cwd || resumeId && thread.id !== resumeId) throw Error('恢复的线程或工作区不匹配')
     await request('mcpServerStatus/list', {})
-    return { close, async run(text: string, name: string, params: object) {
+    return { close, threadId: String(thread.id), async run(text: string, name: string, params: object) {
       count = 0; before = ''; output = ''; cursor = undefined; tool = name; args = params; callId = `call_${randomUUID()}`
       const { turn } = await request('turn/start', { threadId: thread.id, input: [{ type: 'text', text, text_elements: [] }] })
       let reply = ''

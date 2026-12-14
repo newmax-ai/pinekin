@@ -37,10 +37,16 @@ it('同一 Codex 线程三轮：NewMax 原文进入模型请求、增量不重�
     expect(a.before).not.toContain(first); expect(a.output).toContain(first); expect(a.output).toContain('松绿色')
     expect(a.output).toContain('仅本地保存'); expect(a.reply).toContain(first)
     expect(a.cursor).toBeTruthy()
+    const threadId = turns.threadId
+    expect(threadId).toBeTruthy()
+    await turns.close(); turns = undefined
+    turns = await startTurns(root, cwd, grant, threadId)
+    expect(turns.threadId).toBe(threadId)
     add(1, `新增要求 ${second}`)
     await source.refresh(con.id); await source.waitForScan(con.id)
     const b = await turns.run('通过 Pinekin 只读取新增要求。', 'pinekin_get_changes', { cursor: a.cursor })
-    expect(b.before).not.toContain(second); expect(b.output).toContain(second); expect(b.output).not.toContain(first)
+    expect(b.before).toContain(first); expect(b.before).not.toContain(second)
+    expect(b.output).toContain(second); expect(b.output).not.toContain(first)
     expect(b.reply).toContain(second); expect(b.cursor).toBeTruthy()
     expect(share.status()?.calls).toEqual(['pinekin_get_context', 'pinekin_get_changes'])
     share.clear(); add(2, revoked)
