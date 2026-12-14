@@ -10,7 +10,7 @@ import type { SourceTransfer } from './source-transfer'
 const key = z.string().regex(/^[a-f0-9]{64}$/)
 const checkpoint = z.strictObject({ count: z.number().int().positive().max(100_000), digest: key, start: z.number().int().positive(), evidence: z.literal('user'), at: z.iso.datetime() })
 const linkSchema = z.strictObject({
-  originConfirmed: checkpoint.optional(), targetConfirmed: checkpoint.optional(),
+  createdAt: z.iso.datetime().optional(), originConfirmed: checkpoint.optional(), targetConfirmed: checkpoint.optional(),
   conversationId: z.uuid(), receipt: z.uuid(), from: sourceSchema, to: z.enum(['codex', 'newmax']),
   origin: key, target: key, count: z.number().int().positive().max(100_000), digest: key,
 })
@@ -85,7 +85,7 @@ export class ConversationLinks {
       }
       if (target === origin || links.some(item => item.target === target || item.origin === target)) throw new Error(conflict)
       const conversationId = links.find(item => item.target === origin || item.origin === origin)?.conversationId ?? randomUUID()
-      links.push({ conversationId, receipt, origin, target, from: input.source, to, count, digest: fingerprint })
+      links.push({ conversationId, receipt, origin, target, from: input.source, to, count, digest: fingerprint, createdAt: new Date().toISOString() })
       return conversationId
     })
   }
@@ -101,6 +101,12 @@ export class ConversationLinks {
       const i = links.findIndex(item => item.to === to && item.receipt === receipt)
       if (i >= 0) links.splice(i, 1)
     })
+  }
+  async conversation(endpoint: string) {
+    await this.pending
+    const links = await this.read()
+    const id = links.find(item => item.origin === endpoint || item.target === endpoint)?.conversationId
+    return id ? links.filter(item => item.conversationId === id) : []
   }
   async related(endpoint: string) {
     await this.pending

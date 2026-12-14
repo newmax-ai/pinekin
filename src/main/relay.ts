@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { buildHandoff } from '../core/handoff'
 import { entryIdSchema, sourceNames, type SourceEntry } from '../core/sources'
-import type { RelayItem, RelayPreview } from '../core/source-actions'
+import type { RelayEvent, RelayItem, RelayPreview } from '../core/source-actions'
+import { relayBrief } from '../core/relay-brief'
 import { ConversationLinks, digest, type Link } from './conversation-links'
 import type { SourceBrowser } from './source-browser'
 import type { SourceTransfer } from './source-transfer'
@@ -55,6 +56,37 @@ export class RelayService {
     const { key, links } = await this.relations(id)
     const loaded = this.deps.source.linkedEntries(new Set(links.map(link => key === link.origin ? link.target : link.origin)))
     return links.map(link => describe(link, link.origin === key, loaded.get(link.origin === key ? link.target : link.origin)))
+  }
+  async timeline(id: string): Promise<RelayEvent[]> {
+    const source = this.deps.source, key = source.sessionKeyFor(await source.getEntry(id))
+    const links = await this.deps.links.conversation(key)
+    if (!links.length) return []
+    const entries = source.linkedEntries(new Set(links.flatMap(link => [link.origin, link.target])))
+    // 解除关联可能将同一历史 ID 分成多组，只有当前仍连通且授权的记录可见。
+    const adjacency = new Map<string, Link[]>()
+    for (const link of links) {
+      if (entries.get(link.origin)?.source !== link.from || entries.get(link.target)?.source !== link.to) continue
+      for (const node of [link.origin, link.target]) {
+        if (!adjacency.has(node)) adjacency.set(node, [])
+        adjacency.get(node)!.push(link)
+      }
+    }
+    const reachable = new Set([key])
+    for (const node of reachable) for (const link of adjacency.get(node) ?? []) {
+      reachable.add(link.origin); reachable.add(link.target)
+    }
+    const events: RelayEvent[] = [], branches = new Map<string, number>()
+    for (const link of links) {
+      if (!reachable.has(link.origin) || !reachable.has(link.target)) continue
+      const branch = branches.size + 1, parent = branches.get(link.origin)
+      branches.set(link.target, branch)
+      const from = sourceNames[link.from], to = sourceNames[link.to]
+      events.push({ branch, parent, kind: 'migration', from, to, at: link.createdAt, count: link.count })
+      for (const [point, reverse] of [[link.originConfirmed, false], [link.targetConfirmed, true]] as const) {
+        if (point) events.push({ branch, parent, kind: 'confirmation', from: reverse ? to : from, to: reverse ? from : to, at: point.at, count: point.count - point.start })
+      }
+    }
+    return events.sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))
   }
   private async select(id: string, ref: string) {
     const { key, links } = await this.relations(id)
@@ -153,18 +185,22 @@ export class RelayService {
       return this.deps.openOriginal(peer.id, check)
     })
   }
-  export(id: string, token: string, guard: Guard = () => {}) {
+  export(id: string, token: string, guard: Guard = () => {}) { return this.saveRange(id, token, guard, false) }
+  brief(id: string, token: string, guard: Guard = () => {}) { return this.saveRange(id, token, guard, true) }
+  private saveRange(id: string, token: string, guard: Guard, brief: boolean) {
     return this.execute(id, token, guard, false, async (plan, input, _, check) => {
       const baseline = ((plan.origin ? plan.link.originConfirmed : plan.link.targetConfirmed) ?? plan.link).count
-      const { text } = buildHandoff({ ...input, title: '关联会话新增文本', baseline, confirmedRange: true, messages: input.messages.slice(baseline) },
-        { entryId: id, createdAt: new Date().toISOString() })
+      const messages = input.messages.slice(baseline)
+      const text = brief ? relayBrief(input.source, input.snapshot, baseline, messages)
+        : buildHandoff({ ...input, title: '关联会话新增文本', baseline, confirmedRange: true, messages },
+          { entryId: id, createdAt: new Date().toISOString() }).text
       const saved = await this.deps.save(text, async () => {
         check()
         if ((await this.pair(id, plan.ref)).identities !== plan.identities) throw new Error(changed)
         check()
       })
       check()
-      if (saved) plan.saved = true
+      if (saved && !brief) plan.saved = true
       return saved
     })
   }
@@ -180,13 +216,14 @@ export function registerRelayIpc<Event>(deps: {
   service: RelayService; assertSender(event: Event): void
   handle(name: string, fn: (event: Event, ...args: unknown[]) => Promise<unknown>): void
 }) {
-  for (const action of ['list', 'preview', 'open', 'export', 'confirm', 'unlink'] as const) {
+  for (const action of ['list', 'timeline', 'preview', 'open', 'export', 'brief', 'confirm', 'unlink'] as const) {
     deps.handle(`pinekin:relay-${action}`, async (event, ...args) => {
       const guard = () => deps.assertSender(event)
       guard()
-      if (args.length !== (action === 'list' ? 1 : 2)) throw new Error('无效的会话交接参数。')
+      const single = action === 'list' || action === 'timeline'
+      if (args.length !== (single ? 1 : 2)) throw new Error('无效的会话交接参数。')
       const id = entryIdSchema.parse(args[0])
-      const result = action === 'list' ? await deps.service.list(id) : await deps.service[action](id, z.uuid().parse(args[1]), guard)
+      const result = single ? await deps.service[action](id) : await deps.service[action](id, z.uuid().parse(args[1]), guard)
       guard()
       return result
     })

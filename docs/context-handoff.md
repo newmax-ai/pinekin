@@ -28,6 +28,12 @@ macOS 默认路径为 **选择来源会话 → 点击「复制接续文件」→
 
 具名 preload 方法 `listRelay`、`previewRelay`、`openRelay`、`exportRelay`、`confirmRelay`、`unlinkRelay` 对应 `pinekin:relay-` 加小写动作名。首参仅允许当前来源 opaque ID；列表无其他参数，预览和解绑再传关联 UUID，打开、导出及确认使用临时预览 UUID。主进程校验调用者、参数数量和会话归属。实际定位复用原会话白名单；不创建新会话，不接受 renderer 指定路径、URL、正文或进度。
 
+## 交接时间线与可选摘录
+
+`relayTimeline(id)` 通过 `pinekin:relay-timeline` 从同一对话 ID 中按当前授权、连通性过滤后展示迁移事件和各方向最近一次确认。新关联写入 `createdAt`，旧记录不伪造时间。时间线不是全部聊天记录，不按客户端时间强行拼接正文。
+
+`exportBrief(id, token)` 通过 `pinekin:relay-brief` 复核预览后按需生成本地摘录。仅取当前待交接段最近 6 条和至多 6 条以明确决策或待办用语开头的用户消息，去重并按原序保留角色、快照和消息编号，每条最多 300 个字符。线索未经核实，省略数量与节选显式标记；不自动上传、执行或推进确认。需要完整上下文时使用原有文件入口。
+
 ## 与导出聊天记录的区别
 
 两者都保存为 `.md`，菜单按用途而非格式命名：

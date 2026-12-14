@@ -21,7 +21,12 @@ export interface RelayPreview extends RelayItem {
   repeated?: boolean; pending?: { token: string; count: number }
   token: string; count: number; peerCount: number; sample: string; peerSample: string; canOpen: boolean
 }
+export interface RelayEvent {
+  from: string; to: string; at?: string; count: number; branch: number; parent?: number; kind: 'migration' | 'confirmation'
+}
 export interface RelayAPI {
+  relayTimeline?(id: string): Promise<RelayEvent[]>
+  exportBrief?(id: string, token: string): Promise<boolean>
   listRelay(id: string): Promise<RelayItem[]>
   previewRelay(id: string, ref: string): Promise<RelayPreview>
   openRelay(id: string, token: string): Promise<{ status: 'requested'; app: string }>

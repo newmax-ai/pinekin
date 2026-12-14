@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import type { RelayAPI, RelayItem, RelayPreview } from '../../../core/source-actions'
+import type { RelayAPI, RelayEvent, RelayItem, RelayPreview } from '../../../core/source-actions'
 import { DsButton, DsDialog, DsDialogHeader } from './ui'
 
 export function RelayDialog({ id, api, onDismiss, returnFocus }: {
   id: string; api: RelayAPI; onDismiss(changed?: boolean): void; returnFocus: HTMLElement | null
 }) {
   const [items, setItems] = useState<RelayItem[]>([])
+  const [events, setEvents] = useState<RelayEvent[]>()
   const [selected, setSelected] = useState<RelayItem>()
   const [plan, setPlan] = useState<RelayPreview>()
   const [busy, setBusy] = useState(false), [saved, setSaved] = useState(false), [unlink, setUnlink] = useState(false)
@@ -46,6 +47,17 @@ export function RelayDialog({ id, api, onDismiss, returnFocus }: {
           <span>{item.app} · {item.title}</span><span className="source-target-card-detail">{item.workspace || (item.available ? '查看' : '管理')}</span>
         </button>)}</div>
         {!busy && !items.length && !error && <p>暂无关联会话。</p>}
+        {api.relayTimeline && <details className="source-target-location" onToggle={event => {
+          if (event.currentTarget.open) void run(async () => setEvents(await api.relayTimeline!(id)))
+        }}>
+          <summary>交接时间线</summary>
+          <p className="source-target-description">仅展示可访问的迁移及每个方向最近一次人工确认。</p>
+          {events?.map((event, index) => <div className="source-target-setting" key={index}>
+            <strong className="source-target-destination-title">{event.from} → {event.to} · {event.kind === 'migration' ? '迁入' : '确认收到'} {event.count} 条</strong>
+            <p className="source-target-description">分支 {event.branch}{event.parent && `（来自分支 ${event.parent}）`} · {event.at ? new Date(event.at).toLocaleString() : '未记录时间'}</p>
+          </div>)}
+          {events?.length === 0 && <p>请连接并刷新两端来源后查看。</p>}
+        </details>}
       </> : <>
         <div className="source-target-setting-heading"><strong className="source-target-path">{selected.app} · {selected.title}</strong>
           <DsButton variant="ghost" size="small" disabled={busy} onClick={() => choose()}>返回列表</DsButton></div>
@@ -64,6 +76,9 @@ export function RelayDialog({ id, api, onDismiss, returnFocus }: {
             {pending && <p className="source-target-description">上次已保存 {pending.count} 条。请手动添加文件并发送，核实对方收到后再确认这 {pending.count} 条。</p>}
             <div className="source-target-options">
               {!conflict && plan.count > 0 && !saved && <DsButton variant="primary" disabled={busy} onClick={() => void run(async () => setSaved(await api.exportRelay(id, plan.token)))}>保存 {plan.count} 条新增</DsButton>}
+              {!conflict && plan.count > 0 && api.exportBrief && <DsButton disabled={busy} title="仅摘录近期原文和决策、待办线索，不代替完整交接" onClick={() => void run(async () => {
+                if (await api.exportBrief!(id, plan.token)) setNotice('摘录已保存，不改变交接进度。')
+              })}>保存本地摘录</DsButton>}
               {!conflict && plan.canOpen && <DsButton disabled={busy} onClick={() => void run(async () => {
                 const result = await api.openRelay(id, plan.token); setNotice(`已请求 ${result.app} 打开会话，未发送文件。`)
               })}>打开 {plan.app} 会话</DsButton>}

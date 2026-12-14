@@ -131,6 +131,23 @@ it('加载的合成日志存在相同原生 ID 时不提供匹配，断开重复
   await browser.disconnect(duplicate)
   expect(browser.linkedEntries(new Set([key])).get(key)?.id).toBe(first.id)
 })
+it('迁移时间线跨跳展示，解除中间关联后隔离剩余分支', async () => {
+  entries.get(c)!.source = 'newmax'
+  await links.record(texts.get(b)!, 'newmax', c, randomUUID())
+  const events = await relay.timeline(a)
+  expect(events.map(event => [event.from, event.to])).toEqual([['NewMax', 'Codex'], ['Codex', 'NewMax']])
+  expect(JSON.stringify(events)).not.toMatch(/原问题|新问题|project/)
+  await relay.unlink(a, (await relay.list(a))[0].ref)
+  expect(await relay.timeline(a)).toEqual([])
+  expect(await relay.timeline(c)).toHaveLength(1)
+})
+it('按需导出摘录只引用本端，不改变方向进度，不能确认收到', async () => {
+  const plan = await preview()
+  await relay.brief(b, plan.token)
+  expect(save.mock.calls[0][0]).toContain('m2')
+  expect(save.mock.calls[0][0]).not.toContain('原问题')
+  await expect(relay.confirm(b, plan.token)).rejects.toThrow('先保存')
+})
 it('具名通道严格校验 ID、参数个数、发送者和预览身份', async () => {
   const routes = new Map<string, (event: object, ...args: unknown[]) => Promise<unknown>>()
   const guard = vi.fn()
