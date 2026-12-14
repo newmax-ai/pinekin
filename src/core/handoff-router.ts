@@ -1,4 +1,28 @@
-import type { NativeTransferResult, SourceActionCapabilities } from './source-actions'
+import type { NativeTransferResult, RelayItem, SourceActionCapabilities } from './source-actions'
+import { browsableSources, sourceNames, type BrowsableSource } from './sources'
+import { shareClients, type ShareClient } from './mcp-config'
+
+export interface TargetChoice { target: BrowsableSource; route: 'relay' | 'native' | 'share'; detail: string; ref?: string }
+export function targetRoutes(targets: SourceActionCapabilities['targets'], related: RelayItem[], pairs: ShareClient[], source: string, share: boolean) {
+  const choices: TargetChoice[] = []
+  const seen = new Set<string>([source])
+  for (const item of related) {
+    const target = browsableSources.find(id => sourceNames[id] === item.app)
+    if (!target || source === target) continue
+    seen.add(target)
+    if (item.available) choices.push({ target, route: 'relay', ref: item.ref, detail: `返回已有会话 · ${item.title}${item.workspace ? ' · ' + item.workspace : ''}` })
+  }
+  for (const target of targets) {
+    if (seen.has(target.id) || !target.available || target.implemented === false || !['codex', 'newmax'].includes(target.id)) continue
+    choices.push({ target: target.id, route: 'native', detail: '迁移到新会话 · 先选择项目' }); seen.add(target.id)
+  }
+  if (share) for (const target of shareClients) {
+    if (seen.has(target)) continue
+    const experimental = target === 'deepseek' || target === 'qwen-code'
+    choices.push({ target, route: 'share', detail: `${experimental ? '实验 · ' : ''}${pairs.includes(target) ? '已配对' : '需配置 MCP'} · 需授权` })
+  }
+  return choices
+}
 
 export type RouteId = 'relay' | 'pair' | 'native' | 'share' | 'brief' | 'file'
 interface Bridge { relay: boolean; native: boolean; share: boolean; brief?: boolean; file: boolean }

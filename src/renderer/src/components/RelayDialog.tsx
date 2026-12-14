@@ -4,7 +4,8 @@ import { DsButton, DsDialog, DsDialogHeader } from './ui'
 import { PairPicker } from './PairPicker'
 import { taskLabels, type TaskPurpose } from '../../../core/source-actions'
 
-export function RelayDialog({ id, api, onDismiss, returnFocus }: {
+export function RelayDialog({ id, api, onDismiss, returnFocus, initialRef }: {
+  initialRef?: string
   id: string; api: RelayAPI; onDismiss(changed?: boolean): void; returnFocus: HTMLElement | null
 }) {
   const [items, setItems] = useState<RelayItem[]>([])
@@ -38,10 +39,17 @@ export function RelayDialog({ id, api, onDismiss, returnFocus }: {
     const current = ++generation.current
     void run(async () => {
       const result = await api.listRelay(id)
-      if (current === generation.current) setItems(result)
+      if (current !== generation.current) return
+      setItems(result)
+      if (initialRef) {
+        const item = result.find(row => row.ref === initialRef)
+        if (!item?.available) throw new Error('关联已变化，请重新选择。')
+        const preview = await api.previewRelay(id, item.ref)
+        if (current === generation.current) { setSelected(preview); setPlan(preview) }
+      }
     })
     return () => { generation.current++ }
-  }, [id, api])
+  }, [id, api, initialRef])
   function choose(item?: RelayItem) {
     setSelected(item); setPlan(undefined); setSaved(false); setPurpose(undefined); setUnlink(false); setError(''); setNotice('')
     if (item?.available) void run(async () => {

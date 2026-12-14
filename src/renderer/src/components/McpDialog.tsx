@@ -4,7 +4,8 @@ import { sourceNames, type SourceEntry } from '../../../core/sources'
 import { clientLabel, shareClients, type ShareClient } from '../../../core/mcp-config'
 import { DsButton, DsDialog, DsDialogHeader } from './ui'
 
-export function McpDialog({ id, title, workspace, api, onDismiss, returnFocus }: {
+export function McpDialog({ id, title, workspace, api, onDismiss, returnFocus, preferred }: {
+  preferred?: string
   id: string; title: string; workspace: string; api: McpAPI; onDismiss(): void; returnFocus: HTMLElement | null
 }) {
   const [status, setStatus] = useState<Awaited<ReturnType<McpAPI['mcpStatus']>>>()
@@ -66,7 +67,7 @@ export function McpDialog({ id, title, workspace, api, onDismiss, returnFocus }:
             onChange={event => setExtra(event.target.checked ? [...extra, e.id] : extra.filter(key => key !== e.id))} /> {sourceNames[e.source]} · {e.title}</label>)}
           {more && <span>仅列出最近 100 项中的候选；其余不会自动授权。</span>}
         </fieldset>}
-        <div className="source-target-options">{shareClients.map(caller => <DsButton key={caller} disabled={busy} onClick={() => void change(caller)}>授权给 {clientLabel[caller]}</DsButton>)}</div>
+        <div className="source-target-options">{shareClients.filter(caller => !preferred || preferred === caller).map(caller => <DsButton key={caller} disabled={busy} onClick={() => void change(caller)}>授权给 {clientLabel[caller]}</DsButton>)}</div>
         {pairs && <details className="source-target-location"><summary>管理长期配对</summary>
           <p className="source-target-description">配对只保存连接方式，不授予会话权限。每次授权后，持有该配置的客户端可读取指定会话。私钥仅显示一次，请保存在可信的本机配置中。</p>
           <div className="source-target-options">{shareClients.map(caller => <DsButton key={caller} disabled={busy} onClick={() => void pair(caller)}>

@@ -19,7 +19,8 @@ function actionsFor(api: SourceActionsAPI, target: BrowsableSource) {
   return target === 'codex' ? { inspect: api.inspectCodexTarget, configure: api.configureCodex, chooseProject: api.chooseCodexProject, continue: api.continueInCodex } : {}
 }
 
-export function SourceTargetDialog({ entryId, api, targets, loadingTargets, mode, isActive, onDismiss, onComplete, onConfigured, onSettings, returnFocus }: {
+export function SourceTargetDialog({ entryId, api, targets, loadingTargets, mode, initialTarget, isActive, onDismiss, onComplete, onConfigured, onSettings, returnFocus }: {
+  initialTarget?: BrowsableSource
   entryId: string; api: SourceActionsAPI; targets: SourceActionCapabilities['targets']; loadingTargets: boolean
   mode: 'continue' | 'configure'; isActive(): boolean; onDismiss(): void; onComplete(result: NativeTransferResult): void
   onConfigured(): void; onSettings(): void; returnFocus?: HTMLElement | null
@@ -28,7 +29,7 @@ export function SourceTargetDialog({ entryId, api, targets, loadingTargets, mode
   // 热更新兼容旧主进程的占位列表；保留既有适配的故障提示，但不据此启用写入。
   const implementedTargets = targets.filter(target => target.implemented
     ?? (target.available === true || target.id === 'codex' || target.id === 'newmax'))
-  const [selected, setSelected] = useState<BrowsableSource>()
+  const [selected, setSelected] = useState<BrowsableSource | undefined>(() => !settings && implementedTargets.some(t => t.id === initialTarget && t.available) ? initialTarget : undefined)
   const [preview, setPreview] = useState<NativeTargetPreview>()
   const [applicationExpanded, setApplicationExpanded] = useState(false)
   const applicationPathId = useId(), targetReasonId = useId()

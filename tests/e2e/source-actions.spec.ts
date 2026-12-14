@@ -169,6 +169,10 @@ macTest('手动关联已有会话需要预览和确认，不创建、不自动�
   await page.getByRole('button', { name: /NewMax.*一次跨工具/ }).click()
   await page.getByRole('button', { name: '确认从现在开始关联' }).click()
   await expect(page.getByText('已关联，仅记录之后新增的消息。')).toBeVisible()
+  await page.getByRole('button', { name: '关闭关联会话' }).click()
+  await page.getByRole('button', { name: '在其他 App 继续' }).click()
+  await page.getByRole('button', { name: /NewMax.*返回已有会话/ }).click()
+  await expect(page.getByText('当前会话新增 0 条 · NewMax 新增 0 条')).toBeVisible()
   expect(await app.evaluate(() => (globalThis as unknown as { actionTest: State }).actionTest.opened)).toEqual([])
 })
 

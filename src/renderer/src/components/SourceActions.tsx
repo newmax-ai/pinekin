@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import type { SourceContent } from '../../../core/sources'
+import { sourceNames, type SourceContent } from '../../../core/sources'
+import { SourceIcon } from './SourceIcon'
+import { targetRoutes, type TargetChoice } from '../../../core/handoff-router'
 import type { RelayAPI, SourceActionCapabilities } from '../../../core/source-actions'
 import { RelayDialog } from './RelayDialog'
 import { McpDialog } from './McpDialog'
@@ -62,9 +64,22 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
     brief: !!api?.prepareContextBrief,
     share: !!(api?.mcpGrant && api.mcpStatus && api.mcpStop), file: !!(api?.prepareHandoffFile && api.deliverHandoffFile && api.discardHandoffFile),
   }) : []
-  function route(id: RouteId) {
+  const [choice, setChoice] = useState<TargetChoice>()
+  const [choices, setChoices] = useState<TargetChoice[]>()
+  useEffect(() => {
+    if (routerId !== entryId || !api || !relay || !content || !capability?.value) return
+    let active = true
+    const state = capability.value
+    setChoices(undefined)
+    void Promise.all([relay.listRelay(entryId), api.mcpPairs?.().catch(() => []) ?? []]).then(([links, pairs]) => {
+      if (active) setChoices(targetRoutes(api.continueInTarget ? state.targets : [], links, pairs, content.session.source,
+        !!(state.shareWorkspace && api.mcpGrant && api.mcpStop && api.mcpStatus)))
+    }).catch(() => { if (active) setChoices([]) })
+    return () => { active = false }
+  }, [routerId, entryId, api, relay, content, capability])
+  function route(id: RouteId, selected?: TargetChoice) {
     if (disabled || busy || currentId.current !== entryId) return
-    setRouterId(undefined)
+    setRouterId(undefined); setChoice(selected)
     if (id === 'native') chooseTarget('continue')
     else if (id === 'share') setShareId(entryId)
     else if (id === 'brief') setBriefId(entryId)
@@ -145,9 +160,9 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
     return () => document.removeEventListener('pointerdown', outside)
   }, [menuOpen])
   useEffect(() => { closeTarget() }, [entryId])
-  useEffect(() => { setReadingNotesId(undefined); setRelayId(undefined); setShareId(undefined); setRouterId(undefined); setBriefId(undefined) }, [entryId, disabled, !!content])
+  useEffect(() => { setReadingNotesId(undefined); setRelayId(undefined); setShareId(undefined); setRouterId(undefined); setBriefId(undefined); setChoice(undefined); setChoices(undefined) }, [entryId, disabled, !!content])
   useEffect(() => { if (disabled) { setMenuOpen(false); closeTarget() } }, [disabled])
-  function closeTarget() { targetEpoch.current += 1; setTargetMode(undefined) }
+  function closeTarget() { targetEpoch.current += 1; setTargetMode(undefined); setChoice(undefined) }
   function chooseTarget(mode: 'continue' | 'configure') { targetEpoch.current += 1; setMenuOpen(false); setFeedback(undefined); setTargetMode(mode) }
   function closeMenu() { setMenuOpen(false); if (trigger.current) restoreFocusWithoutTooltip(trigger.current) }
   function menuKeys(event: KeyboardEvent<HTMLDivElement>) {
@@ -205,7 +220,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
       <DsButton ref={trigger} aria-label="更多会话操作" aria-haspopup="menu" aria-expanded={menuOpen} disabled={disabled || busy || !content}
         variant="tertiary" iconOnly iconRelaxed onClick={() => setMenuOpen(value => !value)}><DesignIcon name="more" /></DsButton>
       {relay && <DsButton ref={routerTrigger} aria-haspopup="dialog" disabled={disabled || busy || !hasMessages || !routes.length}
-        onClick={() => { setMenuOpen(false); setRouterId(entryId) }}>在其他 App 继续</DsButton>}
+        onClick={() => { setChoices(undefined); setMenuOpen(false); setRouterId(entryId) }}>在其他 App 继续</DsButton>}
       {api && <DsButton variant="primary" aria-label={copied?.id === entryId ? '已复制' : handoffLabel} title={`${saveHandoff ? '保存' : '复制'}包含完整可读历史的通用 Markdown 文件；原附件需另行添加`}
         disabled={disabled || busy} onClick={() => void run(saveHandoff ? 'handoff-save' : 'handoff-copy')}>
         <span className="source-copy-label"><span className="source-copy-size" aria-hidden="true">{handoffLabel}</span>
@@ -239,19 +254,25 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
     {routerId === entryId && !disabled && content && <DsDialog titleId="route-title" busy={false} onDismiss={() => setRouterId(undefined)} returnFocus={routerTrigger.current}>
       <DsDialogHeader titleId="route-title" title="在其他 App 继续" onDismiss={() => setRouterId(undefined)} />
       <div className="source-target-body" data-mode="continue">
-        <p className="source-target-description">选择接续方式。不会自动发送消息或授予权限。</p>
+        <p className="source-target-description">选择目标 App，再核对会话或项目。不会自动发送消息或授权。</p>
+        {!choices ? <p role="status">正在检查关联…</p> : choices.length > 0 && <div className="source-target-list" aria-label="目标 App">
+          {choices.map(item => <button className="source-target-card" key={item.ref ?? item.target} onClick={() => route(item.route, item)}>
+            <SourceIcon source={item.target} /><span>{sourceNames[item.target]}</span><span className="source-target-card-detail">{item.detail}</span>
+          </button>)}
+        </div>}
+        <p className="source-target-location source-target-destination-title">更多接续方式</p>
         <div className="source-target-list">{routes.map(item => <button className="source-target-card" key={item.id} onClick={() => route(item.id)}>
           <span>{item.label}</span><span className="source-target-card-detail">{item.detail}</span>
         </button>)}</div>
       </div>
     </DsDialog>}
-    <DsDialogPresence>{shareId === entryId && api && content && capability?.value?.shareWorkspace && !disabled && <McpDialog key={entryId} id={entryId} title={content.session.title} workspace={capability.value.shareWorkspace} api={api as McpAPI} returnFocus={trigger.current} onDismiss={() => setShareId(undefined)} />}</DsDialogPresence>
-    <DsDialogPresence>{relayId === entryId && relay && content && !disabled && <RelayDialog key={entryId} id={entryId} api={relay} returnFocus={trigger.current}
-      onDismiss={changed => { if (currentId.current === entryId) { setRelayId(undefined); if (changed) setAttempt(value => value + 1) } }} />}</DsDialogPresence>
+    <DsDialogPresence>{shareId === entryId && api && content && capability?.value?.shareWorkspace && !disabled && <McpDialog key={entryId} id={entryId} preferred={choice?.route === 'share' ? choice.target : undefined} title={content.session.title} workspace={capability.value.shareWorkspace} api={api as McpAPI} returnFocus={trigger.current} onDismiss={() => { setShareId(undefined); setChoice(undefined) }} />}</DsDialogPresence>
+    <DsDialogPresence>{relayId === entryId && relay && content && !disabled && <RelayDialog key={entryId} id={entryId} api={relay} initialRef={choice?.ref} returnFocus={trigger.current}
+      onDismiss={changed => { if (currentId.current === entryId) { setRelayId(undefined); setChoice(undefined); if (changed) setAttempt(value => value + 1) } }} />}</DsDialogPresence>
     <DsDialogPresence>{readingNotesId === entryId && content && !disabled && <SourceReadNotesDialog warnings={content.warnings}
       returnFocus={trigger.current} onDismiss={() => setReadingNotesId(undefined)} />}</DsDialogPresence>
     <DsDialogPresence>{targetMode && api && <SourceTargetDialog key={`${entryId}-${targetMode}-${epoch}`} entryId={entryId} api={api}
-      targets={capability?.value?.targets ?? []} loadingTargets={!capability?.value && !capability?.error} mode={targetMode}
+      initialTarget={choice?.route === 'native' ? choice.target : undefined} targets={capability?.value?.targets ?? []} loadingTargets={!capability?.value && !capability?.error} mode={targetMode}
       isActive={() => currentId.current === entryId && !currentDisabled.current && targetEpoch.current === epoch}
       returnFocus={trigger.current} onDismiss={closeTarget} onSettings={() => chooseTarget('configure')}
       onConfigured={() => { if (currentId.current === entryId && targetEpoch.current === epoch) { closeTarget(); setFeedback({ id: entryId, text: '已更新接续目标位置。' }) } }}
