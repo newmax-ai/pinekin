@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RelayAPI, RelayEvent, RelayItem, RelayPreview } from '../../../core/source-actions'
 import { DsButton, DsDialog, DsDialogHeader } from './ui'
+import { PairPicker } from './PairPicker'
 
 export function RelayDialog({ id, api, onDismiss, returnFocus }: {
   id: string; api: RelayAPI; onDismiss(changed?: boolean): void; returnFocus: HTMLElement | null
 }) {
   const [items, setItems] = useState<RelayItem[]>([])
+  const [pairing, setPairing] = useState(false)
   const [events, setEvents] = useState<RelayEvent[]>()
   const [selected, setSelected] = useState<RelayItem>()
   const [plan, setPlan] = useState<RelayPreview>()
@@ -41,19 +43,22 @@ export function RelayDialog({ id, api, onDismiss, returnFocus }: {
   return <DsDialog titleId="relay-title" busy={busy} onDismiss={close} returnFocus={returnFocus} animateHeight>
     <DsDialogHeader titleId="relay-title" title="关联会话" closeLabel="关闭关联会话" busy={busy} onDismiss={close} />
     <div className="source-target-body" data-mode="continue">
-      {!selected ? <>
+      {pairing ? <PairPicker id={id} api={api} busy={busy} run={run} cancel={() => setPairing(false)} complete={async () => {
+        setPairing(false); setEvents(undefined); setItems(await api.listRelay(id)); setNotice('已关联，仅记录之后新增的消息。')
+      }} /> : !selected ? <>
         <p className="source-target-description">选择一条关联，核对双方新增的消息。不会新建会话或自动发送。</p>
         <div className="source-target-list">{items.map(item => <button key={item.ref} className="source-target-card" disabled={busy} onClick={() => choose(item)}>
           <span>{item.app} · {item.title}</span><span className="source-target-card-detail">{item.workspace || (item.available ? '查看' : '管理')}</span>
         </button>)}</div>
         {!busy && !items.length && !error && <p>暂无关联会话。</p>}
+        {api.preparePair && api.linkPair && <DsButton disabled={busy} onClick={() => { setNotice(''); setError(''); setPairing(true) }}>关联已有会话</DsButton>}
         {api.relayTimeline && <details className="source-target-location" onToggle={event => {
           if (event.currentTarget.open) void run(async () => setEvents(await api.relayTimeline!(id)))
         }}>
           <summary>交接时间线</summary>
           <p className="source-target-description">仅展示可访问的迁移及每个方向最近一次人工确认。</p>
           {events?.map((event, index) => <div className="source-target-setting" key={index}>
-            <strong className="source-target-destination-title">{event.from} → {event.to} · {event.kind === 'migration' ? '迁入' : '确认收到'} {event.count} 条</strong>
+            <strong className="source-target-destination-title">{event.from} → {event.to} · {event.kind === 'manual' ? '手动关联' : `${event.kind === 'migration' ? '迁入' : '确认收到'} ${event.count} 条`}</strong>
             <p className="source-target-description">分支 {event.branch}{event.parent && `（来自分支 ${event.parent}）`} · {event.at ? new Date(event.at).toLocaleString() : '未记录时间'}</p>
           </div>)}
           {events?.length === 0 && <p>请连接并刷新两端来源后查看。</p>}

@@ -124,6 +124,17 @@ macTest('只读分享：打开不授权、显式授权后可撤销，不碰系�
   expect(await app.evaluate(() => (globalThis as unknown as { actionTest: State }).actionTest.copied)).toEqual([])
 })
 
+macTest('手动关联已有会话需要预览和确认，不创建、不自动发送', async () => {
+  await connect('NewMax'); await connect('Codex')
+  await page.locator('.session-card').filter({ hasText: '合成 Codex 问题' }).first().click()
+  await more(); await page.getByRole('menuitem', { name: '关联会话' }).click()
+  await page.getByRole('button', { name: '关联已有会话' }).click()
+  await page.getByRole('button', { name: /NewMax.*一次跨工具/ }).click()
+  await page.getByRole('button', { name: '确认从现在开始关联' }).click()
+  await expect(page.getByText('已关联，仅记录之后新增的消息。')).toBeVisible()
+  expect(await app.evaluate(() => (globalThis as unknown as { actionTest: State }).actionTest.opened)).toEqual([])
+})
+
 macTest('关联会话：合成两端保存增量，定位请求不推进，人工确认后进度落盘', async () => {
   const path = join(root, '.codex', 'sessions', 'synthetic.jsonl')
   const messages = [{ role: 'user' as const, content: '整理项目方案，保留已有结论。' }, { role: 'assistant' as const, content: '先明确目标，再逐项验证实际能力。' }]
@@ -387,7 +398,7 @@ macTest('高级原生入口仍可明确选择独立会话或项目；取消项�
   const menu = page.getByRole('menu', { name: '更多会话操作' })
   await expect(menu.getByRole('group')).toHaveCount(3)
   await expect(menu.getByRole('group', { name: '复制与导出' }).getByRole('menuitem')).toHaveCount(2)
-  await expect(menu.getByRole('group', { name: '接续与迁移' }).getByRole('menuitem')).toHaveCount(2)
+  await expect(menu.getByRole('group', { name: '接续与迁移' }).getByRole('menuitem')).toHaveText(['关联会话', '保存完整接续文件', '原生历史迁移（高级）'])
   await expect(menu.getByRole('group', { name: '设置与说明' }).getByRole('menuitem')).toHaveCount(3)
   await expect(menu.getByRole('separator')).toHaveCount(2)
   await expect(menu.getByRole('separator').first()).toHaveCSS('height', '1px')

@@ -11,10 +11,12 @@ const key = z.string().regex(/^[a-f0-9]{64}$/)
 const checkpoint = z.strictObject({ count: z.number().int().positive().max(100_000), digest: key, start: z.number().int().positive(), evidence: z.literal('user'), at: z.iso.datetime() })
 const linkSchema = z.strictObject({
   createdAt: z.iso.datetime().optional(), originConfirmed: checkpoint.optional(), targetConfirmed: checkpoint.optional(),
-  conversationId: z.uuid(), receipt: z.uuid(), from: sourceSchema, to: z.enum(['codex', 'newmax']),
+  conversationId: z.uuid(), receipt: z.uuid(), from: sourceSchema, to: sourceSchema,
+  manualTarget: z.strictObject({ count: z.number().int().positive().max(100_000), digest: key }).optional(),
   origin: key, target: key, count: z.number().int().positive().max(100_000), digest: key,
 })
 export type Link = z.infer<typeof linkSchema>
+interface ManualEndpoint { key: string; source: BrowsableSource; count: number; digest: string }
 const storeSchema = z.strictObject({ version: z.literal(1), links: z.array(linkSchema).max(10_000) })
 const conflict = '本地会话关联冲突，未覆盖原记录。'
 
@@ -102,6 +104,16 @@ export class ConversationLinks {
       if (i >= 0) links.splice(i, 1)
     })
   }
+  manual(left: ManualEndpoint, right: ManualEndpoint, guard: () => void) {
+    return this.mutate(links => {
+      const existing = (endpoint: ManualEndpoint) => links.find(link => link.origin === endpoint.key || link.target === endpoint.key)
+      if (left.key === right.key || left.source === right.source || existing(left) && existing(right)) throw new Error('不能重复关联或合并已有会话链。')
+      const [a, b] = existing(right) ? [right, left] : [left, right]
+      links.push({ conversationId: existing(a)?.conversationId ?? randomUUID(), receipt: randomUUID(), createdAt: new Date().toISOString(),
+        origin: a.key, from: a.source, target: b.key, to: b.source, count: a.count, digest: a.digest,
+        manualTarget: { count: b.count, digest: b.digest } })
+    }, guard)
+  }
   async conversation(endpoint: string) {
     await this.pending
     const links = await this.read()
@@ -119,7 +131,7 @@ export class ConversationLinks {
       if (!confirmation) { links.splice(i, 1); return }
       const field = confirmation.origin ? 'originConfirmed' : 'targetConfirmed'
       const { count, digest } = confirmation
-      const start = expected[field]?.count ?? expected.count
+      const start = expected[field]?.count ?? (!confirmation.origin && expected.manualTarget ? expected.manualTarget.count : expected.count)
       if (count <= start) throw new Error('不能重复确认。')
       links[i][field] = { count, digest, start, evidence: 'user', at: new Date().toISOString() }
     }, guard)
@@ -130,7 +142,7 @@ export class ConversationLinks {
   }
   async delta(input: HandoffInput & { sessionKey?: string }) {
     const link = input.sessionKey && await this.incoming(input.sessionKey)
-    if (!link || link.to !== input.source) throw new Error('没有可用的迁移关联，请重新选择会话。')
+    if (!link || link.manualTarget || link.to !== input.source) throw new Error('没有可用的迁移关联，请重新选择会话。')
     if (input.messages.length < link.count || digest(input.messages, link.count) !== link.digest) {
       throw new Error('迁入的历史已变化或不完整，无法确定新增范围。请检查原文或另行保存完整接续文件。')
     }

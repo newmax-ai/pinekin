@@ -28,6 +28,12 @@ macOS 默认路径为 **选择来源会话 → 点击「复制接续文件」→
 
 具名 preload 方法 `listRelay`、`previewRelay`、`openRelay`、`exportRelay`、`confirmRelay`、`unlinkRelay` 对应 `pinekin:relay-` 加小写动作名。首参仅允许当前来源 opaque ID；列表无其他参数，预览和解绑再传关联 UUID，打开、导出及确认使用临时预览 UUID。主进程校验调用者、参数数量和会话归属。实际定位复用原会话白名单；不创建新会话，不接受 renderer 指定路径、URL、正文或进度。
 
+## 手动关联已有会话
+
+选择「更多 → 关联会话 → 关联已有会话」，在授权来源中查找另一 App 的普通主会话。`preparePair`（`pinekin:relay-prepare-pair`）只接受两个来源 opaque ID；按选中条目读取完整可读文本，显示双方标题、工作区和条数。`linkPair`（`pinekin:relay-link`）只接受当前 ID 和 5 分钟内的预览 UUID；再次核对双方身份和消息指纹。拒绝同 App、同一条目、身份重复、预览失效和两条已有链合并。
+
+索引的 `manualTarget` 记录另一端独立的基线条数及摘要；两侧历史可以完全不同。手动关联不会写入外部客户端、复制旧消息或宣称收到了历史，不启用原生迁移专用的“保存迁移后新增文本”。确认后从各自基线计算增量，支持按方向确认和解除关联。
+
 ## 交接时间线与可选摘录
 
 `relayTimeline(id)` 通过 `pinekin:relay-timeline` 从同一对话 ID 中按当前授权、连通性过滤后展示迁移事件和各方向最近一次确认。新关联写入 `createdAt`，旧记录不伪造时间。时间线不是全部聊天记录，不按客户端时间强行拼接正文。

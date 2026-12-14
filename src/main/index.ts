@@ -188,7 +188,7 @@ else {
     const sourceActions = new SourceActions({
       relayCapabilities: async entry => {
         const key = sourceBrowser.sessionKeyFor(entry), related = await links.related(key)
-        return { hasRelay: !!related.length, canExportDelta: related.some(item => item.target === key) }
+        return { hasRelay: !!related.length, canExportDelta: related.some(item => !item.manualTarget && item.target === key) }
       },
       getEntry: id => sourceBrowser.getEntry(id),
       handler: applicationHandler,

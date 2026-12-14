@@ -199,7 +199,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
       </div>
       <div className="source-actions-menu-separator" role="separator" />
       <div role="group" aria-label="接续与迁移">
-        {relay && capability?.value?.hasRelay && <button role="menuitem" aria-haspopup="dialog" onClick={() => { setMenuOpen(false); setRelayId(entryId) }}><DesignIcon name="history" size={16} />关联会话</button>}
+        {relay && (capability?.value?.hasRelay || api?.preparePair && api.linkPair) && <button role="menuitem" aria-haspopup="dialog" onClick={() => { setMenuOpen(false); setRelayId(entryId) }}><DesignIcon name="history" size={16} />关联会话</button>}
         <button role="menuitem" disabled={!api || !hasMessages} onClick={() => void run('handoff-save')}><DesignIcon name="download" size={16} />保存完整接续文件</button>
         {capability?.value?.canExportDelta && api?.prepareDeltaFile && <button role="menuitem" disabled={!hasMessages} onClick={() => void run('delta-save')}
           title="只保存自原生迁移以来新增的可读消息，重复保存不会跳过上次导出的内容"><DesignIcon name="download" size={16} />保存迁移后新增文本</button>}

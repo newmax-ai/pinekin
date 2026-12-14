@@ -45,7 +45,49 @@ export class RelayService {
   private generation = 0
   private working = false
   constructor(private readonly deps: Dependencies) {}
-  clear() { this.generation++; this.plans.clear() }
+  private pairing?: { id: string; other: string; token: string; expires: number; signature: string }
+  clear() { this.generation++; this.plans.clear(); this.pairing = undefined }
+  private async pairingSnapshot(id: string, other: string, guard: Guard) {
+    const source = this.deps.source
+    const read = async (entryId: string) => {
+      guard()
+      const entry = await source.getEntry(entryId), key = source.sessionKeyFor(entry)
+      if (entry.kind && entry.kind !== 'conversation') throw new Error('仅支持主会话。')
+      const input = await source.transfer(entryId, guard)
+      guard()
+      if (key !== input.sessionKey || entry.source !== input.source) throw new Error(changed)
+      const point = { key, source: entry.source, ...stamp(input) }
+      const side = { app: sourceNames[entry.source], title: entry.title, workspace: entry.workspace, count: point.count }
+      return { point, side, connection: entry.connectionId }
+    }
+    if (id === other) throw new Error('不能关联自身。')
+    const left = await read(id), right = await read(other)
+    if (left.point.source === right.point.source) throw new Error('请选择另一个 App 的会话。')
+    const entries = source.linkedEntries(new Set([left.point.key, right.point.key]))
+    if (entries.get(left.point.key)?.id !== id || entries.get(right.point.key)?.id !== other) throw new Error('来源身份不唯一或已断开。')
+    return { left, right, signature: JSON.stringify([left, right]) }
+  }
+  async preparePair(id: string, other: string, guard: Guard = () => {}) {
+    const generation = this.generation
+    const { left, right, signature } = await this.pairingSnapshot(id, other, guard)
+    if (generation !== this.generation) throw new Error(changed)
+    const token = randomUUID()
+    this.pairing = { id, other, token, signature, expires: Date.now() + 300_000 }
+    return { token, left: left.side, right: right.side }
+  }
+  async link(id: string, token: string, guard: Guard = () => {}) {
+    const plan = this.pairing
+    if (!plan || plan.id !== id || plan.token !== token) throw new Error('请重新选择要关联的会话。')
+    const check = () => {
+      guard()
+      if (this.pairing !== plan || plan.expires <= Date.now()) throw new Error('关联预览已过期。')
+    }
+    check()
+    const { left, right, signature } = await this.pairingSnapshot(id, plan.other, check)
+    if (signature !== plan.signature) throw new Error(changed)
+    await this.deps.links.manual(left.point, right.point, check)
+    if (this.pairing === plan) this.pairing = undefined
+  }
   private async relations(id: string) {
     const source = this.deps.source
     const local = await source.getEntry(id), key = source.sessionKeyFor(local)
@@ -81,7 +123,7 @@ export class RelayService {
       const branch = branches.size + 1, parent = branches.get(link.origin)
       branches.set(link.target, branch)
       const from = sourceNames[link.from], to = sourceNames[link.to]
-      events.push({ branch, parent, kind: 'migration', from, to, at: link.createdAt, count: link.count })
+      events.push({ branch, parent, kind: link.manualTarget ? 'manual' : 'migration', from, to, at: link.createdAt, count: link.count })
       for (const [point, reverse] of [[link.originConfirmed, false], [link.targetConfirmed, true]] as const) {
         if (point) events.push({ branch, parent, kind: 'confirmation', from: reverse ? to : from, to: reverse ? from : to, at: point.at, count: point.count - point.start })
       }
@@ -129,9 +171,9 @@ export class RelayService {
     const generation = this.generation
     const { pair, local, peer } = await this.readPair(id, ref, guard)
     const { origin, link, identities } = pair
-    const prior = (origin ? link.originConfirmed : link.targetConfirmed) ?? link
+    const prior = origin ? link.originConfirmed ?? link : link.targetConfirmed ?? link.manualTarget ?? link
     const received = origin ? link.targetConfirmed : link.originConfirmed
-    const current = summary(local, prior), other = summary(peer, received ?? link)
+    const current = summary(local, prior), other = summary(peer, received ?? (origin ? link.manualTarget ?? link : link))
     // 比较上次反向交接的整段，不能靠首句猜测或直接删除疑似重复的用户输入。
     const size = received ? received.count - received.start : 0
     const repeated = !!received && size > 0 && current.count >= size &&
@@ -189,7 +231,7 @@ export class RelayService {
   brief(id: string, token: string, guard: Guard = () => {}) { return this.saveRange(id, token, guard, true) }
   private saveRange(id: string, token: string, guard: Guard, brief: boolean) {
     return this.execute(id, token, guard, false, async (plan, input, _, check) => {
-      const baseline = ((plan.origin ? plan.link.originConfirmed : plan.link.targetConfirmed) ?? plan.link).count
+      const baseline = (plan.origin ? plan.link.originConfirmed ?? plan.link : plan.link.targetConfirmed ?? plan.link.manualTarget ?? plan.link).count
       const messages = input.messages.slice(baseline)
       const text = brief ? relayBrief(input.source, input.snapshot, baseline, messages)
         : buildHandoff({ ...input, title: '关联会话新增文本', baseline, confirmedRange: true, messages },
@@ -216,7 +258,14 @@ export function registerRelayIpc<Event>(deps: {
   service: RelayService; assertSender(event: Event): void
   handle(name: string, fn: (event: Event, ...args: unknown[]) => Promise<unknown>): void
 }) {
-  for (const action of ['list', 'timeline', 'preview', 'open', 'export', 'brief', 'confirm', 'unlink'] as const) {
+  deps.handle('pinekin:relay-prepare-pair', async (event, ...args) => {
+    const guard = () => deps.assertSender(event)
+    guard()
+    if (args.length !== 2) throw new Error('无效的关联参数。')
+    const result = await deps.service.preparePair(entryIdSchema.parse(args[0]), entryIdSchema.parse(args[1]), guard)
+    guard(); return result
+  })
+  for (const action of ['list', 'timeline', 'preview', 'open', 'export', 'brief', 'confirm', 'unlink', 'link'] as const) {
     deps.handle(`pinekin:relay-${action}`, async (event, ...args) => {
       const guard = () => deps.assertSender(event)
       guard()

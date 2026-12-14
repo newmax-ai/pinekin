@@ -22,9 +22,13 @@ export interface RelayPreview extends RelayItem {
   token: string; count: number; peerCount: number; sample: string; peerSample: string; canOpen: boolean
 }
 export interface RelayEvent {
-  from: string; to: string; at?: string; count: number; branch: number; parent?: number; kind: 'migration' | 'confirmation'
+  from: string; to: string; at?: string; count: number; branch: number; parent?: number; kind: 'migration' | 'confirmation' | 'manual'
 }
+export interface PairSide { app: string; title: string; workspace?: string; count: number }
+export interface PairPreview { token: string; left: PairSide; right: PairSide }
 export interface RelayAPI {
+  preparePair?(id: string, other: string): Promise<PairPreview>
+  linkPair?(id: string, token: string): Promise<void>
   relayTimeline?(id: string): Promise<RelayEvent[]>
   exportBrief?(id: string, token: string): Promise<boolean>
   listRelay(id: string): Promise<RelayItem[]>
