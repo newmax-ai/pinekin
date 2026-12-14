@@ -4,6 +4,7 @@ import type { SourceActionAvailability, SourceActionCapabilities } from '../core
 interface Dependencies {
   getEntry(id: string): Promise<SourceEntry>
   canExportDelta?(entry: SourceEntry): Promise<boolean>
+  relayCapabilities?(entry: SourceEntry): Promise<Pick<SourceActionCapabilities, 'hasRelay' | 'canExportDelta'>>
   handler(url: string): Promise<string>
   openExternal(url: string): Promise<void>
   targets?(): Promise<SourceActionCapabilities['targets']>
@@ -24,7 +25,7 @@ function originalRoute(entry: SourceEntry): { url?: string; state: SourceActionA
 export class SourceActions {
   private opening = new Set<string>()
   constructor(private readonly deps: Dependencies) {}
-  private async inspectOriginal(entry: SourceEntry) {
+  async inspectOriginal(entry: SourceEntry) {
     const route = originalRoute(entry)
     if (!route.url) return route
     // Codex 在 Windows 上没有应用身份校验，名字匹配不能证明协议由官方客户端处理，也未验证会选中正确会话；
@@ -43,7 +44,8 @@ export class SourceActions {
     const entry = await this.deps.getEntry(entryIdSchema.parse(rawId))
     const { state } = await this.inspectOriginal(entry)
     const canExportDelta = (entry.source === 'codex' || entry.source === 'newmax') && await this.deps.canExportDelta?.(entry).catch(() => false)
-    return { original: state, targets: await this.deps.targets?.() ?? [], ...(canExportDelta ? { canExportDelta } : {}) }
+    const relay = await this.deps.relayCapabilities?.(entry).catch(() => ({}))
+    return { original: state, targets: await this.deps.targets?.() ?? [], ...relay, ...(canExportDelta ? { canExportDelta } : {}) }
   }
   async openOriginal(rawId: string, assertAllowed = () => {}): Promise<{ status: 'requested'; app: string }> {
     const id = entryIdSchema.parse(rawId)

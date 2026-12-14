@@ -1,0 +1,194 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { buildHandoff } from '../core/handoff'
+import { entryIdSchema, sourceNames, type SourceEntry } from '../core/sources'
+import type { RelayItem, RelayPreview } from '../core/source-actions'
+import { ConversationLinks, digest, type Link } from './conversation-links'
+import type { SourceBrowser } from './source-browser'
+import type { SourceTransfer } from './source-transfer'
+import type { SourceActions } from './source-actions'
+
+type Guard = () => void
+interface Dependencies {
+  links: ConversationLinks
+  source: Pick<SourceBrowser, 'getEntry' | 'sessionKeyFor' | 'linkedEntries' | 'transfer'>
+  openOriginal: SourceActions['openOriginal']
+  canOpen(entry: SourceEntry): Promise<boolean>
+  save(text: string, guard: () => Promise<void>): Promise<boolean>
+}
+interface Plan {
+  id: string; ref: string; expires: number; saved: boolean; identities: string; link: Link; origin: boolean
+  sender: Stamp; peer: Stamp; conflict: boolean; canOpen: boolean; repeated: boolean
+}
+type Stamp = { count: number; digest: string }
+const changed = '会话、工作区或交接进度已变化，请重新预览。'
+function stamp(input: SourceTransfer): Stamp {
+  return { count: input.messages.length, digest: digest(input.messages, input.messages.length) }
+}
+function checkPrefix(input: SourceTransfer, prior: Stamp) {
+  if (input.messages.length < prior.count || digest(input.messages, prior.count) !== prior.digest) throw new Error(changed)
+}
+function summary(input: SourceTransfer, prior: Stamp) {
+  checkPrefix(input, prior)
+  const text = input.messages[prior.count]?.content ?? ''
+  return { count: input.messages.length - prior.count, sample: text.length > 200 ? text.slice(0, 200) + '…' : text }
+}
+function describe(link: Link, origin: boolean, peer?: SourceEntry): RelayItem {
+  return { ref: link.receipt, app: sourceNames[origin ? link.to : link.from], available: !!peer,
+    title: peer?.title ?? '未定位到唯一的已授权会话', workspace: peer?.workspace }
+}
+
+/** 只保存短期预览凭据和指纹；授权、工作区、关联和文本在动作时重新核对。 */
+export class RelayService {
+  private plans = new Map<string, Plan>()
+  private generation = 0
+  private working = false
+  constructor(private readonly deps: Dependencies) {}
+  clear() { this.generation++; this.plans.clear() }
+  private async relations(id: string) {
+    const source = this.deps.source
+    const local = await source.getEntry(id), key = source.sessionKeyFor(local)
+    const links = await this.deps.links.related(key)
+    return { key, links }
+  }
+  async list(id: string): Promise<RelayItem[]> {
+    const { key, links } = await this.relations(id)
+    const loaded = this.deps.source.linkedEntries(new Set(links.map(link => key === link.origin ? link.target : link.origin)))
+    return links.map(link => describe(link, link.origin === key, loaded.get(link.origin === key ? link.target : link.origin)))
+  }
+  private async select(id: string, ref: string) {
+    const { key, links } = await this.relations(id)
+    const matches = links.filter(link => link.receipt === ref)
+    if (matches.length !== 1) throw new Error('找不到唯一的本机关联，请刷新。')
+    return { link: matches[0], origin: matches[0].origin === key }
+  }
+  async unlink(id: string, ref: string, guard: Guard = () => {}) {
+    const { link } = await this.select(id, ref)
+    await this.deps.links.updatePair(link, guard)
+    for (const [key, plan] of this.plans) if (plan.ref === ref) this.plans.delete(key)
+  }
+  private async pair(id: string, ref: string) {
+    const { link, origin } = await this.select(id, ref)
+    const entries = this.deps.source.linkedEntries(new Set([link.origin, link.target]))
+    const a = entries.get(link.origin), b = entries.get(link.target)
+    if (!a || !b || a.source !== link.from || b.source !== link.to || (origin ? a : b).id !== id) {
+      throw new Error('双方需授权且身份唯一。请刷新来源，检查会话是否重复、未加载或已断开。')
+    }
+    const identities = JSON.stringify([link, ...[a, b].map(item => [item.id, item.connectionId, item.sourceSessionId, item.workspace, item.project])])
+    return { link, origin, identities, local: origin ? a : b, peer: origin ? b : a }
+  }
+  private async readPair(id: string, ref: string, guard: Guard) {
+    const pair = await this.pair(id, ref)
+    guard()
+    const read = async (entry: SourceEntry, key: string) => {
+      const input = await this.deps.source.transfer(entry.id, guard)
+      guard()
+      if (input.sessionKey !== key || input.source !== entry.source) throw new Error(changed)
+      return input
+    }
+    const { link, origin } = pair
+    const local = await read(pair.local, origin ? link.origin : link.target)
+    const peer = await read(pair.peer, origin ? link.target : link.origin)
+    if ((await this.pair(id, ref)).identities !== pair.identities) throw new Error(changed)
+    guard()
+    return { pair, local, peer }
+  }
+  async preview(id: string, ref: string, guard: Guard = () => {}): Promise<RelayPreview> {
+    const generation = this.generation
+    const { pair, local, peer } = await this.readPair(id, ref, guard)
+    const { origin, link, identities } = pair
+    const prior = (origin ? link.originConfirmed : link.targetConfirmed) ?? link
+    const received = origin ? link.targetConfirmed : link.originConfirmed
+    const current = summary(local, prior), other = summary(peer, received ?? link)
+    // 比较上次反向交接的整段，不能靠首句猜测或直接删除疑似重复的用户输入。
+    const size = received ? received.count - received.start : 0
+    const repeated = !!received && size > 0 && current.count >= size &&
+      digest(local.messages.slice(prior.count, prior.count + size), size) === digest(peer.messages.slice(received.start, received.count), size)
+    const canOpen = await this.deps.canOpen(pair.peer)
+    guard()
+    if (generation !== this.generation) throw new Error(changed)
+    const token = randomUUID(), now = Date.now()
+    for (const [key, plan] of this.plans) if (plan.expires <= now) this.plans.delete(key)
+    if (this.plans.size >= 64) this.plans.delete(this.plans.keys().next().value!)
+    let pending: RelayPreview['pending']
+    for (const [key, plan] of this.plans) {
+      if (!plan.saved || plan.id !== id || plan.identities !== identities) continue
+      // 旧文件对应的前缀已被改写时，只废弃该确认资格，不阻塞新的预览。
+      if (local.messages.length < plan.sender.count || peer.messages.length < plan.peer.count ||
+        digest(local.messages, plan.sender.count) !== plan.sender.digest || digest(peer.messages, plan.peer.count) !== plan.peer.digest) {
+        this.plans.delete(key)
+        continue
+      }
+      pending = { token: key, count: plan.sender.count - prior.count }
+    }
+    this.plans.set(token, { id, ref, link, origin, identities, canOpen, repeated, expires: now + 15 * 60_000, saved: false,
+      sender: stamp(local), peer: stamp(peer), conflict: current.count > 0 && other.count > 0 })
+    return { ...describe(link, origin, pair.peer), token, ...current, canOpen, repeated, pending, peerCount: other.count, peerSample: other.sample }
+  }
+  private async execute<T>(id: string, token: string, guard: Guard, confirm: boolean,
+    run: (plan: Plan, input: SourceTransfer, peer: SourceEntry, check: Guard) => Promise<T>) {
+    if (this.working) throw new Error('正在处理交接，请稍候。')
+    const plan = this.plans.get(token)
+    if (!plan || plan.id !== id) throw new Error('预览无效，请重新选择会话。')
+    const check = () => {
+      guard()
+      if (this.plans.get(token) !== plan || plan.expires <= Date.now()) throw new Error('预览已过期，请重新选择会话。')
+    }
+    check()
+    if (plan.repeated) throw new Error('检测到可能重复的交接内容，请人工核对。')
+    if (plan.conflict) throw new Error('双端均有新增，请先人工核对分支。')
+    if (confirm && !plan.saved) throw new Error('请先保存本次交接文件。')
+    this.working = true
+    try {
+      const { pair, local, peer } = await this.readPair(id, plan.ref, check)
+      if (plan.identities !== pair.identities || !confirm && (plan.sender.count !== local.messages.length || plan.peer.count !== peer.messages.length)) throw new Error(changed)
+      // 用户核实接收时允许追加新轮次，但只能确认已导出的前缀，不能吞掉期间新增的内容。
+      checkPrefix(local, plan.sender); checkPrefix(peer, plan.peer)
+      return await run(plan, local, pair.peer, check)
+    } finally { this.working = false }
+  }
+  open(id: string, token: string, guard: Guard = () => {}) {
+    return this.execute(id, token, guard, false, async (plan, _, peer, check) => {
+      if (!plan.canOpen) throw new Error('此会话不支持定位，请手动打开。')
+      return this.deps.openOriginal(peer.id, check)
+    })
+  }
+  export(id: string, token: string, guard: Guard = () => {}) {
+    return this.execute(id, token, guard, false, async (plan, input, _, check) => {
+      const baseline = ((plan.origin ? plan.link.originConfirmed : plan.link.targetConfirmed) ?? plan.link).count
+      const { text } = buildHandoff({ ...input, title: '关联会话新增文本', baseline, confirmedRange: true, messages: input.messages.slice(baseline) },
+        { entryId: id, createdAt: new Date().toISOString() })
+      const saved = await this.deps.save(text, async () => {
+        check()
+        if ((await this.pair(id, plan.ref)).identities !== plan.identities) throw new Error(changed)
+        check()
+      })
+      check()
+      if (saved) plan.saved = true
+      return saved
+    })
+  }
+  confirm(id: string, token: string, guard: Guard = () => {}) {
+    return this.execute(id, token, guard, true, async (plan, _, _peer, check) => {
+      await this.deps.links.updatePair(plan.link, check, { origin: plan.origin, ...plan.sender })
+      this.plans.delete(token)
+    })
+  }
+}
+
+export function registerRelayIpc<Event>(deps: {
+  service: RelayService; assertSender(event: Event): void
+  handle(name: string, fn: (event: Event, ...args: unknown[]) => Promise<unknown>): void
+}) {
+  for (const action of ['list', 'preview', 'open', 'export', 'confirm', 'unlink'] as const) {
+    deps.handle(`pinekin:relay-${action}`, async (event, ...args) => {
+      const guard = () => deps.assertSender(event)
+      guard()
+      if (args.length !== (action === 'list' ? 1 : 2)) throw new Error('无效的会话交接参数。')
+      const id = entryIdSchema.parse(args[0])
+      const result = action === 'list' ? await deps.service.list(id) : await deps.service[action](id, z.uuid().parse(args[1]), guard)
+      guard()
+      return result
+    })
+  }
+}

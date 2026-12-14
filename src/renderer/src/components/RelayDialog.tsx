@@ -1,0 +1,83 @@
+import { useEffect, useRef, useState } from 'react'
+import type { RelayAPI, RelayItem, RelayPreview } from '../../../core/source-actions'
+import { DsButton, DsDialog, DsDialogHeader } from './ui'
+
+export function RelayDialog({ id, api, onDismiss, returnFocus }: {
+  id: string; api: RelayAPI; onDismiss(changed?: boolean): void; returnFocus: HTMLElement | null
+}) {
+  const [items, setItems] = useState<RelayItem[]>([])
+  const [selected, setSelected] = useState<RelayItem>()
+  const [plan, setPlan] = useState<RelayPreview>()
+  const [busy, setBusy] = useState(false), [saved, setSaved] = useState(false), [unlink, setUnlink] = useState(false)
+  const [error, setError] = useState(''), [notice, setNotice] = useState('')
+  const generation = useRef(0)
+  const conflict = !!plan?.repeated || !!plan?.count && !!plan.peerCount
+  const pending = plan && (saved ? { token: plan.token, count: plan.count } : plan.pending)
+  const close = () => onDismiss()
+  async function run(work: () => Promise<void>) {
+    if (busy) return
+    const current = generation.current
+    setBusy(true); setError(''); setNotice('')
+    try { await work() } catch (e) {
+      if (generation.current === current) setError((e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, ''))
+    } finally { if (generation.current === current) setBusy(false) }
+  }
+  useEffect(() => {
+    const current = ++generation.current
+    void run(async () => {
+      const result = await api.listRelay(id)
+      if (current === generation.current) setItems(result)
+    })
+    return () => { generation.current++ }
+  }, [id, api])
+  function choose(item?: RelayItem) {
+    setSelected(item); setPlan(undefined); setSaved(false); setUnlink(false); setError(''); setNotice('')
+    if (item?.available) void run(async () => {
+      const preview = await api.previewRelay(id, item.ref)
+      setSelected(preview); setPlan(preview)
+    })
+  }
+  return <DsDialog titleId="relay-title" busy={busy} onDismiss={close} returnFocus={returnFocus} animateHeight>
+    <DsDialogHeader titleId="relay-title" title="关联会话" closeLabel="关闭关联会话" busy={busy} onDismiss={close} />
+    <div className="source-target-body" data-mode="continue">
+      {!selected ? <>
+        <p className="source-target-description">选择一条关联，核对双方新增的消息。不会新建会话或自动发送。</p>
+        <div className="source-target-list">{items.map(item => <button key={item.ref} className="source-target-card" disabled={busy} onClick={() => choose(item)}>
+          <span>{item.app} · {item.title}</span><span className="source-target-card-detail">{item.workspace || (item.available ? '查看' : '管理')}</span>
+        </button>)}</div>
+        {!busy && !items.length && !error && <p>暂无关联会话。</p>}
+      </> : <>
+        <div className="source-target-setting-heading"><strong className="source-target-path">{selected.app} · {selected.title}</strong>
+          <DsButton variant="ghost" size="small" disabled={busy} onClick={() => choose()}>返回列表</DsButton></div>
+        {selected.workspace && <code className="source-target-path">{selected.workspace}</code>}
+        {!selected.available && <p className="source-target-description">请连接双方来源并刷新，检查会话是否重复、未加载或已断开。</p>}
+        {unlink ? <>
+          <p>只删除这条本地关联及其确认进度，不删除两端的聊天记录。</p>
+          <div className="source-target-options"><DsButton disabled={busy} onClick={() => setUnlink(false)}>取消</DsButton>
+            <DsButton disabled={busy} onClick={() => void run(async () => { await api.unlinkRelay(id, selected.ref); onDismiss(true) })}>确认解除</DsButton></div>
+        </> : <>
+          {plan && <>
+            <p className="source-target-destination-title">当前会话新增 {plan.count} 条 · {plan.app} 新增 {plan.peerCount} 条</p>
+            {plan.sample && <><p className="source-target-location-label">当前会话首条新增节选</p><div className="source-target-setting-path">{plan.sample}</div></>}
+            {plan.peerSample && <><p className="source-target-location-label">对方首条新增节选</p><div className="source-target-setting-path">{plan.peerSample}</div></>}
+            <p className="source-target-description">{plan.repeated ? '新增内容疑似包含上次交接的原文，请人工核对，避免传回相同内容。' : conflict ? '两边都有新消息。请先手动核对分支，暂不打开或合并。' : '仅保存尚未确认的新增文本。打开会话不会发送文件。'}</p>
+            {pending && <p className="source-target-description">上次已保存 {pending.count} 条。请手动添加文件并发送，核实对方收到后再确认这 {pending.count} 条。</p>}
+            <div className="source-target-options">
+              {!conflict && plan.count > 0 && !saved && <DsButton variant="primary" disabled={busy} onClick={() => void run(async () => setSaved(await api.exportRelay(id, plan.token)))}>保存 {plan.count} 条新增</DsButton>}
+              {!conflict && plan.canOpen && <DsButton disabled={busy} onClick={() => void run(async () => {
+                const result = await api.openRelay(id, plan.token); setNotice(`已请求 ${result.app} 打开会话，未发送文件。`)
+              })}>打开 {plan.app} 会话</DsButton>}
+              {pending && <DsButton variant="primary" disabled={busy} onClick={() => void run(async () => {
+                await api.confirmRelay(id, pending.token); choose(); setNotice('已按你的确认记录本次交接。')
+              })}>确认对方已收到</DsButton>}
+            </div>
+          </>}
+          <DsButton variant="ghost" size="small" disabled={busy} onClick={() => setUnlink(true)}>解除关联</DsButton>
+        </>}
+      </>}
+      {busy && <p role="status">正在处理…</p>}
+      {notice && <p role="status">{notice}</p>}
+      {error && <p className="source-target-path" role="alert">{error}</p>}
+    </div>
+  </DsDialog>
+}

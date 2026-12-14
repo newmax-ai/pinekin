@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, clipboard, ClipboardItem, shell, t
 import { join, dirname } from 'node:path'
 import { SourceActions } from './source-actions'
 import { ConversationLinks } from './conversation-links'
+import { registerRelayIpc, RelayService } from './relay'
 import { CodexTarget } from './codex-target'
 import { registerCodexTargetIpc } from './codex-target-ipc'
 import { NativeTargets, nativeAdaptersForPlatform } from './native-targets'
@@ -38,6 +39,7 @@ let pendingId: string | null = null
 let importer: ImportCoordinator | undefined
 let choosingImport = false
 let handoffService: HandoffService | undefined
+let relay: RelayService | undefined
 // 显示名与存储身份分离，沿用旧包名对应的目录，不搬动或重写已有档案。
 const dataOverride = !app.isPackaged && (process.env.STAITHE_DATA_DIR || process.env.EMBER_DATA_DIR)
 app.setPath('userData', dataOverride || join(app.getPath('appData'), '@newmax-ai/ember'))
@@ -69,9 +71,9 @@ function createWindow() {
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
-  window.webContents.on('did-start-loading', () => { importer?.clear(); handoffService?.clear() })
+  window.webContents.on('did-start-loading', () => { importer?.clear(); handoffService?.clear(); relay?.clear() })
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-  window.on('closed', () => { window = null; rendererReady = false; importer?.clear(); handoffService?.clear() })
+  window.on('closed', () => { window = null; rendererReady = false; importer?.clear(); handoffService?.clear(); relay?.clear() })
   if (import.meta.env.DEV && process.env.ELECTRON_RENDERER_URL) void window.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void window.loadFile(join(here, '../renderer/index.html'))
 }
@@ -181,13 +183,25 @@ else {
     })
     registerHandoffIpc<IpcMainInvokeEvent>({ handle: (channel, handler) => { ipcMain.handle(channel, handler) }, assertSender, service: handoffService })
     const sourceActions = new SourceActions({
-      canExportDelta: async entry => !!await links.incoming(sourceBrowser.sessionKeyFor(entry)),
+      relayCapabilities: async entry => {
+        const key = sourceBrowser.sessionKeyFor(entry), related = await links.related(key)
+        return { hasRelay: !!related.length, canExportDelta: related.some(item => item.target === key) }
+      },
       getEntry: id => sourceBrowser.getEntry(id),
       handler: applicationHandler,
       openExternal: url => shell.openExternal(url),
       targets: () => nativeTargets.list(),
       platform: process.platform,
     })
+    relay = new RelayService({ links, source: sourceBrowser,
+      canOpen: async entry => (await sourceActions.inspectOriginal(entry)).state.available,
+      openOriginal: (id, guard) => sourceActions.openOriginal(id, guard),
+      save: (text, guard) => saveHandoffFile(text, async () => {
+        const result = await dialog.showSaveDialog(window!, { title: '保存关联会话新增文本', defaultPath: 'pinekin-relay.md', filters: [{ name: 'Markdown', extensions: ['md'] }] })
+        return result.canceled ? null : result.filePath ?? null
+      }, guard),
+    })
+    registerRelayIpc<IpcMainInvokeEvent>({ handle: (channel, handler) => { ipcMain.handle(channel, handler) }, assertSender, service: relay })
     let choosingSource = false
     ipcMain.handle('pinekin:source-actions-inspect', (event, id: unknown) => { assertSender(event); return sourceActions.inspect(entryIdSchema.parse(id)) })
     ipcMain.handle('pinekin:source-actions-open-original', (event, id: unknown) => { assertSender(event); return sourceActions.openOriginal(entryIdSchema.parse(id), () => assertSender(event)) })
@@ -204,7 +218,11 @@ else {
     ipcMain.handle('pinekin:sources-refresh', (event, id: unknown) => { assertSender(event); return sourceBrowser.refresh(connectionIdSchema.parse(id)) })
     ipcMain.handle('pinekin:sources-check', (event, query: unknown) => { assertSender(event); return sourceBrowser.check(sourceCheckSchema.parse(query)) })
     ipcMain.handle('pinekin:sources-cancel', (event, id: unknown) => { assertSender(event); return sourceBrowser.cancel(connectionIdSchema.parse(id)) })
-    ipcMain.handle('pinekin:sources-disconnect', (event, id: unknown) => { assertSender(event); return sourceBrowser.disconnect(connectionIdSchema.parse(id)) })
+    ipcMain.handle('pinekin:sources-disconnect', (event, id: unknown) => {
+      assertSender(event); const connection = connectionIdSchema.parse(id)
+      relay?.clear()
+      return sourceBrowser.disconnect(connection)
+    })
     ipcMain.handle('pinekin:sources-auto-connect', async (event, rawSource: unknown) => {
       assertSender(event)
       const source = sourceSchema.parse(rawSource)

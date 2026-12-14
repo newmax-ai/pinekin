@@ -532,6 +532,24 @@ export class SourceBrowser {
     }
     throw new Error('来源会话不存在、已过滤或已断开，请重新选择。')
   }
+  /** 只匹配已加载的授权目录；同一原生 ID 对应多个条目时，深链无法消歧。 */
+  linkedEntries(keys: Set<string>) {
+    const found = new Map<string, SourceEntry>(), identities = new Set<string>(), duplicates = new Set<string>()
+    const identity = (item: SourceEntry) => `${item.source}\0${item.sourceSessionId}`
+    for (const state of this.states.values()) for (const entry of state.entries.values()) {
+      const item = entry.summary
+      if (!visibleEntry(entry) || item.kind && item.kind !== 'conversation') continue
+      if (item.sourceSessionId) {
+        const id = identity(item)
+        if (identities.has(id)) duplicates.add(id)
+        identities.add(id)
+      }
+      const key = this.sessionKeyFor(item)
+      if (keys.has(key)) found.set(key, { ...item })
+    }
+    for (const [key, item] of found) if (duplicates.has(identity(item))) found.delete(key)
+    return found
+  }
   sessionKeyFor(entry: SourceEntry) {
     const current = this.states.get(entry.connectionId)?.entries.get(entry.id)
     if (!current || current.summary.sourceSessionId !== entry.sourceSessionId) throw new Error('来源会话已变化或断开。')

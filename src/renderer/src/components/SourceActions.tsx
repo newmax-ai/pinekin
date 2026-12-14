@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { SourceContent } from '../../../core/sources'
-import type { SourceActionCapabilities } from '../../../core/source-actions'
+import type { RelayAPI, SourceActionCapabilities } from '../../../core/source-actions'
+import { RelayDialog } from './RelayDialog'
 import { buildSourceTranscript } from '../../../core/source-transcript'
 import { DsButton, DesignIcon, DsDialogPresence } from './ui'
 import { SourceTargetDialog } from './SourceTargetDialog'
@@ -21,6 +22,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
   const [attempt, setAttempt] = useState(0)
   const [menuOpen, setMenuOpen] = useState(false)
   const [readingNotesId, setReadingNotesId] = useState<string>()
+  const [relayId, setRelayId] = useState<string>()
   const [targetMode, setTargetMode] = useState<'continue' | 'configure'>()
   const targetEpoch = useRef(0), currentDisabled = useRef(disabled)
   currentDisabled.current = disabled
@@ -36,6 +38,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
   const menu = useRef<HTMLDivElement>(null)
   const alive = useRef(true), fileEpoch = useRef(0), fileToken = useRef<string | undefined>(undefined)
   const api = window.staithe.sourceActions
+  const relay = api?.listRelay && api.previewRelay && api.openRelay && api.exportRelay && api.confirmRelay && api.unlinkRelay ? api as RelayAPI : undefined
   // 旧 preload 未提供平台时保留原有 macOS 行为；macOS 与 Windows 复制真实文件，其余平台走文件保存。
   const nonMac = !!window.staithe.platform && window.staithe.platform !== 'darwin'
   const saveHandoff = nonMac && window.staithe.platform !== 'win32'
@@ -120,7 +123,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
     return () => document.removeEventListener('pointerdown', outside)
   }, [menuOpen])
   useEffect(() => { closeTarget() }, [entryId])
-  useEffect(() => { setReadingNotesId(undefined) }, [entryId, disabled, !!content])
+  useEffect(() => { setReadingNotesId(undefined); setRelayId(undefined) }, [entryId, disabled, !!content])
   useEffect(() => { if (disabled) { setMenuOpen(false); closeTarget() } }, [disabled])
   function closeTarget() { targetEpoch.current += 1; setTargetMode(undefined) }
   function chooseTarget(mode: 'continue' | 'configure') { targetEpoch.current += 1; setMenuOpen(false); setFeedback(undefined); setTargetMode(mode) }
@@ -193,6 +196,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
       </div>
       <div className="source-actions-menu-separator" role="separator" />
       <div role="group" aria-label="接续与迁移">
+        {relay && capability?.value?.hasRelay && <button role="menuitem" aria-haspopup="dialog" onClick={() => { setMenuOpen(false); setRelayId(entryId) }}><DesignIcon name="history" size={16} />关联会话</button>}
         <button role="menuitem" disabled={!api || !hasMessages} onClick={() => void run('handoff-save')}><DesignIcon name="download" size={16} />保存完整接续文件</button>
         {capability?.value?.canExportDelta && api?.prepareDeltaFile && <button role="menuitem" disabled={!hasMessages} onClick={() => void run('delta-save')}
           title="只保存自原生迁移以来新增的可读消息，重复保存不会跳过上次导出的内容"><DesignIcon name="download" size={16} />保存迁移后新增文本</button>}
@@ -206,6 +210,8 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
         <button role="menuitem" aria-haspopup="dialog" onClick={() => { setMenuOpen(false); setReadingNotesId(entryId) }}><DesignIcon name="info" size={16} />读取说明</button>
       </div>
     </DsMenu>
+    <DsDialogPresence>{relayId === entryId && relay && content && !disabled && <RelayDialog key={entryId} id={entryId} api={relay} returnFocus={trigger.current}
+      onDismiss={changed => { if (currentId.current === entryId) { setRelayId(undefined); if (changed) setAttempt(value => value + 1) } }} />}</DsDialogPresence>
     <DsDialogPresence>{readingNotesId === entryId && content && !disabled && <SourceReadNotesDialog warnings={content.warnings}
       returnFocus={trigger.current} onDismiss={() => setReadingNotesId(undefined)} />}</DsDialogPresence>
     <DsDialogPresence>{targetMode && api && <SourceTargetDialog key={`${entryId}-${targetMode}-${epoch}`} entryId={entryId} api={api}
@@ -219,6 +225,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
           const text = result.opened ? `${result.status === 'existing' ? '已复用' : '已创建并核验'} ${result.messageCount} 条文本历史，已请求 ${result.app} 打开。`
             : `${result.status === 'existing' ? '已复用' : '已创建'} ${result.messageCount} 条文本历史，但未能打开 ${result.app}：${result.error ?? '未确认打开'}。再次接续可重试，不会重复创建。`
           const link = result.link === 'saved' ? '已在本机关联会话。' : result.link === 'failed' ? '本地关联未保存，无法识别新增文本。' : ''
+          if (result.link === 'saved') setCapabilities(previous => previous?.id === entryId && previous.value ? { id: entryId, value: { ...previous.value, hasRelay: true } } : previous)
           setFeedback({ id: entryId, error: !result.opened || result.link === 'failed', text: text + link })
         }
       }} />}</DsDialogPresence>

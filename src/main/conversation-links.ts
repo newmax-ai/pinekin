@@ -8,11 +8,13 @@ import type { HandoffInput } from '../core/handoff'
 import type { SourceTransfer } from './source-transfer'
 
 const key = z.string().regex(/^[a-f0-9]{64}$/)
+const checkpoint = z.strictObject({ count: z.number().int().positive().max(100_000), digest: key, start: z.number().int().positive(), evidence: z.literal('user'), at: z.iso.datetime() })
 const linkSchema = z.strictObject({
+  originConfirmed: checkpoint.optional(), targetConfirmed: checkpoint.optional(),
   conversationId: z.uuid(), receipt: z.uuid(), from: sourceSchema, to: z.enum(['codex', 'newmax']),
   origin: key, target: key, count: z.number().int().positive().max(100_000), digest: key,
 })
-type Link = z.infer<typeof linkSchema>
+export type Link = z.infer<typeof linkSchema>
 const storeSchema = z.strictObject({ version: z.literal(1), links: z.array(linkSchema).max(10_000) })
 const conflict = '本地会话关联冲突，未覆盖原记录。'
 
@@ -20,7 +22,7 @@ const conflict = '本地会话关联冲突，未覆盖原记录。'
 export function sessionKey(app: BrowsableSource, location: string, nativeId: string) {
   return createHash('sha256').update(JSON.stringify([app, location, nativeId])).digest('hex')
 }
-function digest(messages: HandoffInput['messages'], count: number) {
+export function digest(messages: HandoffInput['messages'], count: number) {
   const hash = createHash('sha256')
   for (let i = 0; i < count; i++) hash.update(JSON.stringify([messages[i].role, messages[i].content])).update('\n')
   return hash.digest('hex')
@@ -55,15 +57,17 @@ export class ConversationLinks {
       } finally { await handle.close() }
     } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error }
   }
-  private mutate<T>(change: (links: Link[]) => T): Promise<T> {
+  private mutate<T>(change: (links: Link[]) => T, guard = () => {}): Promise<T> {
     const operation = this.pending.then(async () => {
-      const links = await this.read(), before = links.length
+      const links = await this.read(), before = JSON.stringify(links)
+      guard()
       const result = change(links)
-      if (links.length !== before) {
+      if (JSON.stringify(links) !== before) {
         const temporary = `${this.path}.${randomUUID()}.tmp`
         const text = JSON.stringify(storeSchema.parse({ version: 1, links }))
+        if (Buffer.byteLength(text) > 8 * 1024 * 1024) throw new Error('关联索引超过容量限制。')
         await writeFile(temporary, text, { flag: 'wx', mode: 0o600 })
-        try { await rename(temporary, this.path) } finally { await rm(temporary, { force: true }) }
+        try { guard(); await rename(temporary, this.path) } finally { await rm(temporary, { force: true }) }
       }
       return result
     })
@@ -97,6 +101,22 @@ export class ConversationLinks {
       const i = links.findIndex(item => item.to === to && item.receipt === receipt)
       if (i >= 0) links.splice(i, 1)
     })
+  }
+  async related(endpoint: string) {
+    await this.pending
+    return (await this.read()).filter(item => item.origin === endpoint || item.target === endpoint)
+  }
+  async updatePair(expected: Link, guard: () => void, confirmation?: { origin: boolean; count: number; digest: string }) {
+    return this.mutate(links => {
+      const i = links.findIndex(item => item.target === expected.target)
+      if (i < 0 || JSON.stringify(links[i]) !== JSON.stringify(expected)) throw new Error('关联已变化，请重新预览。')
+      if (!confirmation) { links.splice(i, 1); return }
+      const field = confirmation.origin ? 'originConfirmed' : 'targetConfirmed'
+      const { count, digest } = confirmation
+      const start = expected[field]?.count ?? expected.count
+      if (count <= start) throw new Error('不能重复确认。')
+      links[i][field] = { count, digest, start, evidence: 'user', at: new Date().toISOString() }
+    }, guard)
   }
   async incoming(target: string) {
     await this.pending

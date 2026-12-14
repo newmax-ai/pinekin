@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
-import { codexFixture, codexThreadId } from '../fixtures/codex'
+import { codexFixture, codexThreadId, codexMeta, codexMessage } from '../fixtures/codex'
+import { ConversationLinks, sessionKey } from '../../src/main/conversation-links'
+import { randomUUID } from 'node:crypto'
 
 type State = { opened: string[]; launched: string[]; copied: string[]; files: string[]; events: string[]; handler: boolean; saveCalls: number; openCalls: number; windowsClipboard: { shell: string; script: string; path: string }[] }
 const isMac = process.platform === 'darwin'
@@ -88,6 +90,28 @@ test.afterEach(async () => {
   try {
     if (app?.process().exitCode === null) expect(await app.evaluate(() => (globalThis as unknown as { actionTest: State }).actionTest.events)).toEqual([])
   } finally { await app?.close(); await rm(root, { recursive: true, force: true }) }
+})
+
+macTest('关联会话：合成两端保存增量，定位请求不推进，人工确认后进度落盘', async () => {
+  const path = join(root, '.codex', 'sessions', 'synthetic.jsonl')
+  const messages = [{ role: 'user' as const, content: '整理项目方案，保留已有结论。' }, { role: 'assistant' as const, content: '先明确目标，再逐项验证实际能力。' }]
+  await writeFile(path, codexFixture([codexMeta(), ...messages.map(m => codexMessage(m.role, [{ type: m.role === 'user' ? 'input_text' : 'output_text', text: m.content }])), codexMessage('user', [{ type: 'input_text', text: '只带回这条新消息' }])]))
+  const links = new ConversationLinks(join(root, 'pinekin')), key = sessionKey('codex', path, codexThreadId)
+  await links.record({ source: 'newmax', sessionKey: sessionKey('newmax', dbPath, 'synthetic-one'), title: '合成', snapshot: 'test', messages }, 'codex', key, randomUUID())
+  await connect('NewMax'); await connect('Codex')
+  await page.locator('.session-card').filter({ hasText: '整理项目方案' }).first().click()
+  await more(); await page.getByRole('menuitem', { name: '关联会话' }).click()
+  await page.getByRole('button', { name: /NewMax.*一次跨工具/ }).click()
+  await page.getByRole('button', { name: '保存 1 条新增' }).click()
+  await expect(page.getByRole('button', { name: '确认对方已收到' })).toBeVisible()
+  const exported = await readFile(output, 'utf8')
+  expect(exported).toContain('只带回这条新消息'); expect(exported).not.toContain('整理项目方案')
+  await page.getByRole('button', { name: '打开 NewMax 会话' }).click()
+  await expect(page.getByText('已请求 NewMax 打开会话，未发送文件。')).toBeVisible()
+  expect(await app.evaluate(() => (globalThis as unknown as { actionTest: State }).actionTest.opened)).toEqual(['newmax://open?conversation=synthetic-one'])
+  expect((await links.incoming(key))?.targetConfirmed).toBeUndefined()
+  await page.getByRole('button', { name: '确认对方已收到' }).click()
+  await expect.poll(async () => (await links.incoming(key))?.targetConfirmed?.count).toBe(3)
 })
 
 test('读取说明收进更多菜单，正常阅读不显示报告，关闭后恢复焦点和阅读位置', async () => {

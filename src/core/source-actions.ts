@@ -14,7 +14,23 @@ export interface SourceNativeTarget {
   // 旧主进程缺少此字段时，只兼容已有的 Codex 适配，不推断其他目标可写。
   available?: boolean; reason?: string; destinationKind?: 'folder' | 'workspace'
 }
+export interface RelayItem {
+  ref: string; app: string; title: string; workspace?: string; available: boolean
+}
+export interface RelayPreview extends RelayItem {
+  repeated?: boolean; pending?: { token: string; count: number }
+  token: string; count: number; peerCount: number; sample: string; peerSample: string; canOpen: boolean
+}
+export interface RelayAPI {
+  listRelay(id: string): Promise<RelayItem[]>
+  previewRelay(id: string, ref: string): Promise<RelayPreview>
+  openRelay(id: string, token: string): Promise<{ status: 'requested'; app: string }>
+  exportRelay(id: string, token: string): Promise<boolean>
+  confirmRelay(id: string, token: string): Promise<void>
+  unlinkRelay(id: string, ref: string): Promise<void>
+}
 export interface SourceActionCapabilities {
+  hasRelay?: boolean
   canExportDelta?: boolean
   original: SourceActionAvailability
   // 仅已注册原生目标；是否可创建由 available 明确说明，不由来源连接推断。
@@ -42,7 +58,7 @@ export interface CodexProjectPreview { token: string; path: string; name: string
 export interface CodexSavedProject { id: string; name: string; path: string; reason?: string }
 export interface CodexProjectList { projects: CodexSavedProject[]; warning?: string }
 export type CodexContinueDestination = NativeContinueDestination
-export interface SourceActionsAPI extends HandoffAPI {
+export interface SourceActionsAPI extends HandoffAPI, Partial<RelayAPI> {
   inspect(id: string): Promise<SourceActionCapabilities>
   openOriginal(id: string): Promise<{ status: 'requested'; app: string }>
   exportText(text: string): Promise<boolean>
