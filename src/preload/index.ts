@@ -25,6 +25,7 @@ const api: StaitheAPI = {
     mcpPair: caller => ipcRenderer.invoke('pinekin:mcp-pair', caller),
     mcpForget: caller => ipcRenderer.invoke('pinekin:mcp-forget', caller),
     mcpGrant: (id, caller) => ipcRenderer.invoke('pinekin:mcp-grant', id, caller),
+    mcpGrantProject: (id, caller, extra) => ipcRenderer.invoke('pinekin:mcp-grant-project', id, caller, extra),
     mcpStop: () => ipcRenderer.invoke('pinekin:mcp-stop'),
     preparePair: (id, other) => ipcRenderer.invoke('pinekin:relay-prepare-pair', id, other),
     linkPair: (id, token) => ipcRenderer.invoke('pinekin:relay-link', id, token),

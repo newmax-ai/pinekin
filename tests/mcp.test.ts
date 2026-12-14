@@ -32,9 +32,28 @@ async function client(socket: string, caller = 'codex', cwd = root, token = secr
   }
   expect((await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: caller, version: 'test' } })).capabilities.tools).toBeDefined()
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
-  expect((await rpc('tools/list', {})).tools).toHaveLength(3)
+  expect((await rpc('tools/list', {})).tools.map((tool: { name: string }) => tool.name)).toEqual(expect.arrayContaining(['pinekin_get_context', 'pinekin_get_changes', 'pinekin_search_conversations', 'pinekin_get_latest_context', 'pinekin_get_handoff']))
   return (name: string, args: object = {}) => rpc('tools/call', { name, arguments: args })
 }
+it.skipIf(process.platform === 'win32')('项目允许列表不外扩，句柄及游标绑定会话，拒绝跨项目与过期身份', async () => {
+  const other = 'c'.repeat(64), outside = 'd'.repeat(64)
+  const entries = new Map([entry, { ...entry, id: other, title: '另一个', updatedAt: '2026-12-14' }, { ...entry, id: outside, workspace: root + '/sub' }].map(e => [e.id, e]))
+  share = new McpShare({ getEntry: async key => entries.get(key)!, sessionKeyFor: e => e.id,
+    transfer: async key => ({ ...data, sessionKey: key, messages: [{ role: 'user', content: key === other ? '决定：青色' : '原文' }] }) })
+  await expect(share.grant(id, 'codex', undefined, [outside])).rejects.toThrow()
+  const grant = await share.grant(id, 'codex', undefined, [other]); const call = await client(grant.socket, 'codex', root, grant.token)
+  const read = async (name: string, args = {}) => JSON.parse((await call(name, args)).content[0].text)
+  const items = await read('pinekin_search_conversations')
+  expect(items).toHaveLength(2); expect(JSON.stringify(items)).not.toContain(other)
+  expect((await call('pinekin_get_context', { ref: outside })).isError).toBe(true)
+  const latest = await read('pinekin_get_latest_context'); expect(latest.messages[0].content).toContain('青色')
+  const ref = items.find((item: {title: string}) => item.title === '另一个').ref
+  expect((await read('pinekin_get_handoff', { ref })).brief).toContain('青色')
+  expect((await read('pinekin_get_changes', { cursor: latest.cursor })).messages).toEqual([])
+  entries.get(other)!.workspace = '/different'
+  expect((await call('pinekin_get_context', { ref })).isError).toBe(true)
+  expect((await call('pinekin_get_changes', { cursor: latest.cursor })).isError).toBe(true)
+})
 it.skipIf(process.platform === 'win32')('稳定配对跨重启复用，但授权、游标和访问记录不继承，解除后旧密钥失效', async () => {
   const pair = new McpPairing(root)
   const bound = await pair.create('codex')

@@ -92,6 +92,22 @@ test.afterEach(async () => {
   } finally { await app?.close(); await rm(root, { recursive: true, force: true }) }
 })
 
+macTest('项目分享按会话勾选，范围确认前不授权', async () => {
+  const project = join(root, 'synthetic-project')
+  for (const name of ['synthetic','second']) {
+    const id = randomUUID()
+    await writeFile(join(root, '.codex', 'sessions', name + '.jsonl'), codexFixture([codexMeta({ id, session_id: id, cwd: project }), codexMessage('user', [{ type: 'input_text', text: '同项目 ' + name }])]))
+  }
+  await connect('Codex'); await more(); await page.getByRole('menuitem', { name: 'MCP 只读分享' }).click()
+  await page.getByRole('button', { name: '选择同项目会话' }).click()
+  const box = page.getByRole('dialog').getByRole('checkbox'); await expect(box).not.toBeChecked(); await box.check()
+  expect(await page.evaluate(() => window.staithe.sourceActions!.mcpStatus!())).toBeNull()
+  await page.getByRole('button', { name: '授权给 Codex' }).click()
+  await expect(page.getByText(/本次分享 2 条会话/)).toBeVisible()
+  expect((await page.evaluate(() => window.staithe.sourceActions!.mcpStatus!()))?.size).toBe(2)
+  await page.getByRole('button', { name: '停止分享' }).click()
+})
+
 macTest('只读分享：打开不授权、显式授权后可撤销，不碰系统剪贴板', async () => {
   const { spawn } = await import('node:child_process'), { createInterface } = await import('node:readline')
   const project = join(root, 'synthetic-project')

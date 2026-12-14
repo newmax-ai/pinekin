@@ -231,17 +231,20 @@ else {
       if (sharing.status()?.caller === args[0]) sharing.clear()
       await pairing.forget(args[0]); assertSender(event)
     })
-    ipcMain.handle('pinekin:mcp-grant', async (event, ...args) => {
-      checkMcp(event, args, 2)
+    const grantMcp = (project: boolean) => async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
+      checkMcp(event, args, project ? 3 : 2)
       const guard = () => assertSender(event)
-      const grant = await sharing.grant(args[0], args[1], guard)
+      if (project && !Array.isArray(args[2])) throw new Error('无效的项目分享范围。')
+      const grant = await sharing.grant(entryIdSchema.parse(args[0]), args[1], guard, project ? args[2] : [])
       try {
         const paired = await pairing.has(grant.caller)
         if (paired) await pairing.publish(grant, guard)
         guard()
         return { config: paired ? '' : mcpConfig(script, grant), expires: grant.expires }
       } catch (error) { sharing.clear(); throw error }
-    })
+    }
+    ipcMain.handle('pinekin:mcp-grant', grantMcp(false))
+    ipcMain.handle('pinekin:mcp-grant-project', grantMcp(true))
     let choosingSource = false
     ipcMain.handle('pinekin:source-actions-inspect', (event, id: unknown) => { assertSender(event); return sourceActions.inspect(entryIdSchema.parse(id)) })
     ipcMain.handle('pinekin:source-actions-open-original', (event, id: unknown) => { assertSender(event); return sourceActions.openOriginal(entryIdSchema.parse(id), () => assertSender(event)) })
