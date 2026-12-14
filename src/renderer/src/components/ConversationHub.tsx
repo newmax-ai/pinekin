@@ -3,6 +3,7 @@ import type { ConversationNode, ConversationSegment } from '../../../core/source
 import { sourceNames, type SourceEntry } from '../../../core/sources'
 import { DsButton, DsDialog, DsDialogHeader } from './ui'
 import { SourceIcon } from './SourceIcon'
+import { taskLabels } from '../../../core/source-actions'
 
 type Select = (entry: SourceEntry) => void
 function Segment({ root, node, parent, onSelect }: { root: string; node: ConversationNode; parent?: number; onSelect: Select }) {
@@ -23,6 +24,16 @@ function Segment({ root, node, parent, onSelect }: { root: string; node: Convers
     </div>
     {parent !== undefined && <p className="source-target-description">{node.manual ? '手动关联' : '迁入'} · 来自第 {parent} 段{page?.folded ? ` · 已折叠 ${page.folded} 条相同历史` : ''}</p>}
     {error ? <p role="alert">无法核对这段历史，请刷新来源后重试。</p> : !page ? <p role="status">正在读取…</p> : <>
+      {page.work && <details className="source-target-location">
+        <summary>工作状态</summary>
+        {page.work.task && <p className="source-target-destination-title">{page.work.task.from} → {page.work.task.to} · {taskLabels[page.work.task.purpose]} · {{ waiting: '等待结果', returned: '等待验收', accepted: '已验收' }[page.work.task.state]}</p>}
+        {page.work.checkpoints.map((point, i) => <p className="source-target-description" key={i}>{point.app} 已人工确认交接至 m{point.count} · {new Date(point.at).toLocaleString()}</p>)}
+        <p className="source-target-description">{page.work.clues.length ? '以下为原文线索，未经核实。' : '本段暂无明确的目标、待办或进度线索。'}</p>
+        {page.work.clues.map(clue => <div className="source-target-setting" key={clue.label}>
+          <span className="source-target-location-label">{clue.label} · {clue.role === 'user' ? '用户' : '助手'} · m{clue.number}:{clue.line}</span>
+          <p className="source-target-setting-path">{clue.text}</p>
+        </div>)}
+      </details>}
       {page.messages.map(item => <div key={item.number} className="source-target-setting">
         <span className="source-target-location-label">{item.role === 'user' ? '用户' : '助手'} · m{item.number}{item.clipped && ' · 节选，完整消息见来源'}</span>
         <p className="source-target-setting-path">{item.content}</p>

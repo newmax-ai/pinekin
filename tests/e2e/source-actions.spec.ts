@@ -206,6 +206,8 @@ macTest('关联会话：合成两端保存增量，定位请求不推进，人�
   await page.getByRole('button', { name: /一次跨工具.*NewMax.*Codex/ }).click()
   const center = page.getByRole('dialog', { name: '跨 App 对话' })
   await expect(center.getByText('只带回这条新消息', { exact: true })).toBeVisible()
+  await center.getByText('工作状态', { exact: true }).last().click()
+  await expect(center.getByText(/Codex → NewMax · 代码审查 · 等待结果/)).toBeVisible()
   await expect(center.getByText('整理项目方案，保留已有结论。', { exact: true })).toHaveCount(1)
 })
 

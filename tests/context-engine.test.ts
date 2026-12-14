@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { contextBrief } from '../src/core/context-engine'
+import { contextBrief, workClues } from '../src/core/context-engine'
 import { HandoffService } from '../src/main/handoff-service'
 import type { HandoffInput } from '../src/core/handoff'
 const data: HandoffInput = { source: 'codex', snapshot: 'test', title: '合成', messages: [
@@ -7,6 +7,11 @@ const data: HandoffInput = { source: 'codex', snapshot: 'test', title: '合成',
   { role: 'assistant', content: '决定：已上线\n已完成：开发\n失败：回读' },
   { role: 'user', content: '下一步：检查 <img src=x>🌲' },
 ] }
+it('工作状态排除迁入前缀、代码块及助手声称的决定', () => {
+  const clues = workClues({ ...data, messages: [...data.messages, { role: 'user', content: '```\n决定：示例\n```\n文件：demo.ts' }] }, 1)
+  expect(clues.some(row => row.label === '决策' || row.number === 1)).toBe(false)
+  expect(clues).toContainEqual(expect.objectContaining({ label: '产物线索', number: 4, line: 4 }))
+})
 it('提取逐行线索，限制角色与体积，显式标注节选和遗漏', () => {
   const text = contextBrief(data)
   expect(text).toContain('m1:2 · user · 约束'); expect(text).toContain('m1:3 · user · 决策')

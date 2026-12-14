@@ -14,6 +14,26 @@ function classify(role: string, line: string) {
   if (/^(已完成|完成了|已提交|进度|done\b)/i.test(line)) return '进度陈述'
 }
 
+export function workClues(input: HandoffInput, folded: number) {
+  const clues = new Map<string, { label: string; number: number; line: number; role: string; text: string }>()
+  for (let i = input.messages.length - 1; i >= folded; i--) {
+    const { role, content } = input.messages[i]
+    if (role !== 'user' && role !== 'assistant') continue
+    let line = 0, inCode = false
+    for (const match of content.matchAll(/[^\n]*\n|[^\n]+$/g)) {
+      line++
+      const text = match[0].slice(0, 512).trim()
+      if (/^(```|~~~)/.test(text)) { inCode = !inCode; continue }
+      const label = !inCode && classify(role, text)
+      if (!label || clues.has(label)) continue
+      const excerpt = Array.from(text).slice(0, 160).join('')
+      clues.set(label, { label, number: i + 1, line, role, text: excerpt + (excerpt.length < text.length ? '…' : '') })
+    }
+    if (clues.size === 7) break
+  }
+  return [...clues.values()]
+}
+
 export function contextBrief(input: HandoffInput) {
   const sections = new Map<string, { index: number; row: string }[]>()
   const quote = (text: string) => JSON.stringify(text).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')

@@ -31,7 +31,13 @@ export interface RelayEvent {
 export interface PairSide { app: string; title: string; workspace?: string; count: number }
 export interface PairPreview { token: string; left: PairSide; right: PairSide }
 export interface ConversationNode { entry: import('./sources').SourceEntry; parentId?: string; manual?: boolean }
+export interface WorkContext {
+  task?: { from: string; to: string; purpose: 'implement' | 'review'; state: 'waiting' | 'returned' | 'accepted' }
+  checkpoints: { app: string; count: number; at: string }[]
+  clues: { label: string; number: number; line: number; role: string; text: string }[]
+}
 export interface ConversationSegment {
+  work: WorkContext
   folded: number; snapshot: string; next?: number
   messages: { number: number; role: string; content: string; clipped: boolean }[]
 }

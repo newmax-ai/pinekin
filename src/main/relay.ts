@@ -4,6 +4,7 @@ import { buildHandoff } from '../core/handoff'
 import { entryIdSchema, sourceNames, type SourceEntry } from '../core/sources'
 import type { ConversationNode, ConversationSegment, RelayEvent, RelayItem, RelayPreview } from '../core/source-actions'
 import { relayBrief } from '../core/relay-brief'
+import { workClues } from '../core/context-engine'
 import { taskLabels, taskPurposes, type TaskPurpose } from '../core/source-actions'
 import { ConversationLinks, digest, type Link } from './conversation-links'
 import type { SourceBrowser } from './source-browser'
@@ -134,8 +135,8 @@ export class RelayService {
     const input = await source.transfer(id, guard)
     if (input.sessionKey !== source.sessionKeyFor(node.entry) || (offset && !snapshot)) throw new Error(changed)
     let folded = 0
+    const link = node.parentId && input.sessionKey ? await this.deps.links.incoming(input.sessionKey) : undefined
     if (node.parentId && !node.manual && input.sessionKey) {
-      const link = await this.deps.links.incoming(input.sessionKey)
       const parent = await source.transfer(node.parentId, guard)
       if (link && parent.sessionKey === link.origin && [input, parent].every(item => item.messages.length >= link.count && digest(item.messages, link.count) === link.digest)) folded = link.count
     }
@@ -148,7 +149,18 @@ export class RelayService {
       const excerpt = Array.from(content.slice(0, 4096)).slice(0, 2048).join('')
       return { number: start + i + 1, role, content: excerpt, clipped: excerpt.length !== content.length }
     })
-    return { messages, snapshot: revision, folded, next: start + messages.length < input.messages.length ? offset + messages.length : undefined }
+    const work: ConversationSegment['work'] = { clues: workClues(input, folded), checkpoints: [] }
+    if (link) {
+      if (!current.parentId || source.sessionKeyFor(await source.getEntry(current.parentId)) !== link.origin) throw new Error(changed)
+      const from = sourceNames[link.from], to = sourceNames[link.to]
+      const task = link.assignment
+      if (task) work.task = { from: task.senderOrigin ? from : to, to: task.senderOrigin ? to : from, state: task.state, purpose: task.purpose }
+      for (const [point, app] of [[link.originConfirmed, from], [link.targetConfirmed, to]] as const) {
+        if (point) work.checkpoints.push({ app, count: point.count, at: point.at })
+      }
+    }
+    guard()
+    return { messages, work, snapshot: revision, folded, next: start + messages.length < input.messages.length ? offset + messages.length : undefined }
   }
   async timeline(id: string): Promise<RelayEvent[]> {
     const source = this.deps.source, key = source.sessionKeyFor(await source.getEntry(id))
