@@ -336,14 +336,18 @@ test('连接弹窗默认点击遮罩关闭，内部点击和拖出不误关并�
 })
 
 test('来源卡片标题单行渐隐、档案卡片两行仅末行渐隐，调宽后均取消', async () => {
-  const title = '合成播放任务 file:///synthetic/' + 'WorkspacePath'.repeat(4)
+  // 单行和双行的可容纳宽度不同，分别构造窄栏截断、宽栏可见的标题。
+  const sourceTitle = '合成播放任务 file:///synthetic/' + 'WorkspacePath'.repeat(2)
+  const archiveTitle = sourceTitle + 'WorkspacePath'.repeat(2)
+  const extraLong = '超长标题 ' + 'WorkspacePath'.repeat(10)
   const shortTitle = '合成短标题'
   for (let index = 0; index < 65; index++) {
     await writeFile(join(source, `synthetic-${index}.jsonl`), claudeFixture([...claudeRecords(),
-      { type: 'custom-title', customTitle: index === 64 ? shortTitle : title }]))
+      { type: 'custom-title', customTitle: index === 64 ? shortTitle : index === 63 ? extraLong : sourceTitle }]))
   }
   await connect()
   const verify = async (lines: 1 | 2) => {
+    const title = lines === 1 ? sourceTitle : archiveTitle
     const long = page.locator('.session-card h3').filter({ hasText: title }).first()
     const short = page.getByRole('heading', { level: 3, name: shortTitle, exact: true })
     const handle = page.getByRole('separator', { name: '调整会话栏宽度' })
@@ -353,7 +357,13 @@ test('来源卡片标题单行渐隐、档案卡片两行仅末行渐隐，调�
       if (lines === 2) await expect(long).toHaveAttribute('data-lines', '2')
       else await expect(long).not.toHaveAttribute('data-lines', /.*/)
       await expect(long).toHaveAttribute('data-overflow', 'true')
-      await expect(long).toHaveAttribute('title', title)
+      if (lines === 1) {
+        await expect(long).not.toHaveAttribute('title', /.*/)
+        await long.locator('..').focus()
+        await expect(page.getByRole('tooltip')).toHaveText(title)
+        await handle.focus()
+        await expect(page.getByRole('tooltip')).toHaveCount(0)
+      } else await expect(long).toHaveAttribute('title', title)
       await expect(long).toHaveText(title)
       await expect(long).toHaveCSS('text-overflow', 'clip')
       await expect(long).toHaveCSS('-webkit-line-clamp', 'none')
@@ -380,13 +390,22 @@ test('来源卡片标题单行渐隐、档案卡片两行仅末行渐隐，调�
       await expect(long).toHaveAttribute('data-overflow', 'false')
       await expect(long).toHaveCSS('mask-image', 'none')
       expect(await long.evaluate(element => element.getBoundingClientRect().height)).toBeLessThanOrEqual(css.lineHeight * lines)
+      if (lines === 1) {
+        await long.locator('..').focus()
+        await expect(page.getByRole('tooltip')).toHaveCount(0)
+        const oversized = page.locator('.session-card h3').filter({ hasText: extraLong }).first()
+        await expect(oversized).toHaveAttribute('data-overflow', 'true')
+        await oversized.locator('..').focus()
+        await expect(page.getByRole('tooltip')).toHaveText(extraLong)
+        await handle.focus()
+      }
     }
   }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1380, 900))
   await verify(1)
   await app.close()
   await writeFile(join(data, 'library.json'), JSON.stringify([
-    { ...fixtureSessions[0], id: 'mask-long', title },
+    { ...fixtureSessions[0], id: 'mask-long', title: archiveTitle },
     { ...fixtureSessions[0], id: 'mask-short', title: shortTitle },
   ]))
   await launch()
