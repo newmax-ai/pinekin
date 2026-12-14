@@ -13,6 +13,10 @@
 - Qwen Code：依据官方《Connect Qwen Code to tools via MCP》的本地 stdio 配置，生成 `mcpServers` JSON；DeepSeek Harness：依据 `deepseek-ai/deepseek-harness` 的 `packages/mcp/mcp-client/README.md`，生成一个 `@deepseek-ai/dsh-mcp-client` 配置项数组，供确认兼容后人工合入相应作用域。二者仅验证桥接，不表示客户端真实接收。未自动设置目录，不要将密钥保存到项目仓库。
 - Cindy 官方仓库说明和 WorkBuddy 桌面任务文档提到 MCP，但本次没有核实对应桌面版本的本地配置、项目定位与撤销契约，保留通用文件路径。四个目标均未开放原生历史写入；MCP 读取不等于官方迁入事务。
 
+## P10 模型请求链路验收
+
+`npm run test:turn-lab` 要求 macOS、可用的 SQLite 只读组件和 PATH 中的 Codex CLI。使用临时 HOME、CODEX_HOME、合成 NewMax SQLite 库与只监听回环地址的测试端点。通过同一临时线程的三次 `turn/start`，核对来源随机标记不在首次输入中、MCP 结果按调用 ID 进入后续请求、增量工具不重发旧消息、撤权后新标记不可读。已发送的旧上下文不会从目标线程抹除。测试程序指定工具并回显标记，不证明真实模型理解、主动检索、桌面选中或真实用户授权。
+
 ## 能力与边界
 
 - 独立 stdio 桥支持 MCP 经典 `initialize`、`notifications/initialized`、`ping`、`tools/list` 和 `tools/call`，协议最高协商至 `2025-11-25`。只在 macOS/Linux 开放本地 Unix 套接字，Windows 未支持。

@@ -26,6 +26,7 @@
     "test:e2e": "playwright test",
     "test:codex-contract": "vitest run --config verification/vitest.codex.config.ts",
     "test:relay-lab": "vitest run --config verification/vitest.relay.config.ts",
+    "test:turn-lab": "vitest run --config verification/vitest.turn.config.ts",
     "pack": "npm run build && electron-builder --dir",
     "dist:mac": "npm run build && electron-builder --mac",
     "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never",
