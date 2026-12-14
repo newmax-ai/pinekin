@@ -1,6 +1,9 @@
 // 独立 stdio 桥不接触客户端数据目录，只转发明确授权的三种只读请求。
 import { connect } from 'node:net'
 import { once } from 'node:events'
+import { privateDecrypt } from 'node:crypto'
+import { constants } from 'node:fs'
+import { open } from 'node:fs/promises'
 const [caller, path] = process.argv.slice(2)
 const token = process.env.PINEKIN_GRANT
 const tools = [
@@ -9,13 +12,25 @@ const tools = [
   ['pinekin_get_changes', '使用上一次返回的 cursor 续读或查询新增消息。', 'cursor'],
 ].map(([name, description, param]) => ({ name, description, annotations: { readOnlyHint: true, openWorldHint: false },
   inputSchema: { type: 'object', properties: param ? { [param]: { type: 'string' } } : {}, required: param === 'cursor' ? [param] : [], additionalProperties: false } }))
-function request(name, args) {
+async function request(name, args) {
+  if (!token || !path || !['codex','claude-code','deepseek','qwen-code'].includes(caller)) throw new Error()
+  let endpoint = path, grant = token
+  if (path.endsWith('.pair.json')) {
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const stat = await file.stat()
+      if (!stat.isFile() || stat.size > 4096 || stat.mode & 0o077 || stat.uid !== process.getuid()) throw new Error()
+      const pair = JSON.parse(await file.readFile('utf8'))
+      if (pair.caller !== caller || !/^\/(?:private\/)?tmp\/pk-[a-zA-Z0-9]+\/context\.sock$/.test(pair.endpoint)) throw new Error()
+      grant = privateDecrypt({ key: Buffer.from(token, 'base64'), format: 'der', type: 'pkcs8', oaepHash: 'sha256' }, Buffer.from(pair.sealed, 'base64')).toString()
+      endpoint = pair.endpoint
+    } finally { await file.close() }
+  }
   return new Promise((resolve, reject) => {
-    if (!token || !path || !['codex','claude-code','deepseek','qwen-code'].includes(caller)) return reject()
-    const socket = connect(path); let data = ''
+    const socket = connect(endpoint); let data = ''
     socket.setTimeout(30000, () => socket.destroy(new Error()))
     socket.setEncoding('utf8').on('error', reject).on('connect', () => {
-      socket.write(JSON.stringify({ caller, token, workspace: process.cwd(), name, args }) + '\n')
+      socket.write(JSON.stringify({ caller, token: grant, workspace: process.cwd(), name, args }) + '\n')
     }).on('data', chunk => { data += chunk; if (data.length > 512000) socket.destroy(new Error()) })
       .on('end', () => { try { const response = JSON.parse(data); if (response.ok) resolve(response.value); else reject() } catch { reject() } })
   })

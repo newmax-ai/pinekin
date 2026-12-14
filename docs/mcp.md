@@ -4,6 +4,10 @@
 
 在可信的本机客户端使用面板里的临时配置（Codex：TOML，Claude Code：JSON），从显示的同一工作目录启动。需要可以执行 `node` 的环境。不要把配置写入共享项目或版本库；用完删除客户端里的临时项。桥接命令为 `node scripts/pinekin-mcp.mjs` 加调用方和本机套接字，密钥通过环境变量传入。配置只在首个面板里显示；丢失时停止后重新授权。Pinekin 不写客户端配置、不联网，客户端如何处理或上传上下文由用户自行判断。
 
+## 一次配对，按次授权
+
+「管理长期配对」只建立连接身份，不授予访问。将一次性显示的私钥配置仅保存在可信客户端的个人配置里，不要分享到代码仓库、日志或聊天中。Pinekin 在 userData 下的私有 `mcp-<caller>.pair.json` 中保存公钥、端点与 RSA-OAEP 加密的临时授权，不保存客户端私钥。每次选择具体会话授权后，已配对的 stdio 进程会在工具调用时重新读取临时端点。停止分享、过期、退出、断开来源后，旧端点失效；重新授权不会沿用游标。解除配对后应删除客户端里的旧配置。不是后台自动授权，也不是系统级进程认证。最近 20 次成功调用仅在当前授权期内记录工具名，可在面板刷新查看。
+
 ## 扩展目标（2026-12-14）
 
 - Qwen Code：依据官方《Connect Qwen Code to tools via MCP》的本地 stdio 配置，生成 `mcpServers` JSON；DeepSeek Harness：依据 `deepseek-ai/deepseek-harness` 的 `packages/mcp/mcp-client/README.md`，生成一个 `@deepseek-ai/dsh-mcp-client` 配置项数组，供确认兼容后人工合入相应作用域。二者仅验证桥接，不表示客户端真实接收。未自动设置目录，不要将密钥保存到项目仓库。
@@ -13,5 +17,5 @@
 
 - 独立 stdio 桥支持 MCP 经典 `initialize`、`notifications/initialized`、`ping`、`tools/list` 和 `tools/call`，协议最高协商至 `2025-11-25`。只在 macOS/Linux 开放本地 Unix 套接字，Windows 未支持。
 - `pinekin_search_conversations` 只匹配已授权单条标题；`pinekin_get_context` 返回首页；`pinekin_get_changes` 传上次返回的 `cursor` 续读，`hasMore` 为假后仍可用最后一次游标取新增。每页至多 50 条、16000 个 UTF-16 单元；跨页消息按 `position`、`offset` 拼接。游标仅在当前授权内有效，最多保留 256 个，历史变化须重读。沿用来源文本读取预算和过滤规则，附件、工具权限和运行状态不转移。
-- 主进程只提供 `mcpStatus`、`mcpGrant`、`mcpStop` 三个具名入口。调用方标签和工作目录仅防止配置串用，不是进程身份认证；实际授权凭据是临时密钥，持有配置的同用户进程可能模拟调用方。默认关闭，不落盘保存密钥或正文，不允许工具指定文件路径、任意会话 ID、写入或执行历史。
+- 主进程提供 `mcpStatus`、`mcpGrant`、`mcpStop`、`mcpPairs`、`mcpPair`、`mcpForget` 具名入口。调用方标签和工作目录仅防止配置串用，不是进程身份认证；实际授权凭据是临时密钥，持有配置的同用户进程可能模拟调用方。默认关闭，不落盘保存密钥或正文，不允许工具指定文件路径、任意会话 ID、写入或执行历史。
 - 2026-12-14 在隔离目录运行 `node_modules/.bin/vitest run --config verification/vitest.mcp.config.ts`：Codex CLI 0.140.0 通过临时线程直接调用 `pinekin_get_context` 读回合成标记；Claude Code 2.1.319 只验证 `mcp list` 连接状态。Electron 隔离用例用面板生成的 Claude Code 配置启动真实 Node 子进程，读取后撤销。未调用实际模型，未验证 Claude Code 自身读回或正式安装包。

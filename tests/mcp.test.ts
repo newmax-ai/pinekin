@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, readFile } from 'node:fs/promises'
+import { McpPairing } from '../src/main/mcp-pairing'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { McpShare } from '../src/main/mcp-share'
@@ -34,6 +35,29 @@ async function client(socket: string, caller = 'codex', cwd = root, token = secr
   expect((await rpc('tools/list', {})).tools).toHaveLength(3)
   return (name: string, args: object = {}) => rpc('tools/call', { name, arguments: args })
 }
+it.skipIf(process.platform === 'win32')('稳定配对跨重启复用，但授权、游标和访问记录不继承，解除后旧密钥失效', async () => {
+  const pair = new McpPairing(root)
+  const bound = await pair.create('codex')
+  const call = await client(bound.socket, 'codex', root, bound.token)
+  expect((await call('pinekin_get_context')).isError).toBe(true)
+  const grant = await share.grant(id, 'codex')
+  await pair.publish(grant)
+  const first = JSON.parse((await call('pinekin_get_context')).content[0].text)
+  expect(first.messages[0].content).toBe('仅测试上下文')
+  expect(share.status()?.calls).toEqual(['pinekin_get_context'])
+  const saved = await readFile(bound.socket, 'utf8')
+  expect(saved).not.toContain(bound.token); expect(saved).not.toContain(grant.token)
+  share.clear(); expect((await call('pinekin_get_context')).isError).toBe(true)
+  const restarted = new McpPairing(root)
+  expect(await restarted.has('codex')).toBe(true)
+  await restarted.publish(await share.grant(id, 'codex'))
+  expect((await call('pinekin_get_changes', { cursor: first.cursor })).isError).toBe(true)
+  expect((await call('pinekin_get_context')).isError).not.toBe(true)
+  await restarted.forget('codex'); share.clear()
+  const next = await restarted.create('codex'); await restarted.publish(await share.grant(id, 'codex'))
+  expect((await call('pinekin_get_context')).isError).toBe(true)
+  expect((await (await client(next.socket, 'codex', root, next.token))('pinekin_get_context')).isError).not.toBe(true)
+})
 it.skipIf(process.platform === 'win32')('真实 stdio 进程：单会话查找、分页、增量、改写和即时撤销', async () => {
   const { socket, token } = await share.grant(id, 'codex'); secret = token
   const call = await client(socket)

@@ -18,13 +18,13 @@ interface Cursor { count: number; offset: number; digest: string }
 /** 调用方标签和工作目录用于防误配，不能代替授权。随机令牌仅在内存中存在。 */
 export class McpShare {
   private generation = 0
-  private active?: { stop(): void; id: string; expires: number; caller: string }
+  private active?: { stop(): void; id: string; expires: number; caller: string; calls: string[] }
   constructor(private readonly source: Pick<SourceBrowser, 'getEntry' | 'sessionKeyFor' | 'transfer'>) {}
   clear() { this.generation++; this.active?.stop(); this.active = undefined }
   status() {
     if (!this.active) return null
     const { id, expires, caller } = this.active
-    return { id, expires, caller }
+    return { id, expires, caller, calls: [...this.active.calls] }
   }
   async grant(rawId: string, rawCaller: string, guard = () => {}) {
     const id = entryIdSchema.parse(rawId), caller = callerSchema.parse(rawCaller)
@@ -35,6 +35,7 @@ export class McpShare {
     const key = this.source.sessionKeyFor(item), token = randomBytes(32).toString('hex')
     const dir = await mkdtemp(process.platform === 'darwin' ? '/private/tmp/pk-' : '/tmp/pk-')
     const socket = join(dir, 'context.sock'), expires = Date.now() + ttl
+    const calls: string[] = []
     const cursors = new Map<string, Cursor>(), clients = new Set<Socket>()
     let busy = false
     const check = () => { if (this.active?.stop !== stop || Date.now() >= expires) throw new Error(denied) }
@@ -89,7 +90,9 @@ export class McpShare {
         if (!buffer.includes('\n')) return
         client.pause(); busy = true
         void Promise.resolve().then(() => execute(JSON.parse(buffer))).then(value => {
-          check(); client.end(JSON.stringify({ ok: true, value }))
+          check(); calls.push(requestSchema.parse(JSON.parse(buffer)).name)
+          if (calls.length > 20) calls.shift()
+          client.end(JSON.stringify({ ok: true, value }))
         }).catch(() => client.end('{"ok":false}')).finally(() => { busy = false })
       })
     })
@@ -104,7 +107,7 @@ export class McpShare {
       await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(socket, resolve) })
       await chmod(socket, 0o600)
       guard(); if (generation !== this.generation) throw new Error(denied)
-      this.clear(); this.active = { stop, id, expires, caller }
+      this.clear(); this.active = { stop, id, expires, caller, calls }
       timer = setTimeout(() => { if (this.active?.stop === stop) this.clear() }, ttl); timer.unref()
       return { socket, token, caller, workspace, expires }
     } catch (error) { stop(); throw error }

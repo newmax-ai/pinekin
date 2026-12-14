@@ -69,7 +69,10 @@ export interface CodexSavedProject { id: string; name: string; path: string; rea
 export interface CodexProjectList { projects: CodexSavedProject[]; warning?: string }
 export type CodexContinueDestination = NativeContinueDestination
 export interface McpAPI {
-  mcpStatus(): Promise<{ id: string; caller: string; expires: number } | null>
+  mcpStatus(): Promise<{ id: string; caller: string; expires: number; calls?: string[] } | null>
+  mcpPairs?(): Promise<import('./mcp-config').ShareClient[]>
+  mcpPair?(caller: import('./mcp-config').ShareClient): Promise<string>
+  mcpForget?(caller: import('./mcp-config').ShareClient): Promise<void>
   mcpGrant(id: string, caller: import('./mcp-config').ShareClient): Promise<{ config: string; expires: number }>
   mcpStop(): Promise<void>
 }

@@ -2,7 +2,8 @@ import { app, BrowserWindow, ipcMain, dialog, clipboard, ClipboardItem, shell, t
 import { join, dirname } from 'node:path'
 import { SourceActions } from './source-actions'
 import { McpShare } from './mcp-share'
-import { mcpConfig } from '../core/mcp-config'
+import { mcpConfig, shareClients } from '../core/mcp-config'
+import { McpPairing } from './mcp-pairing'
 import { ConversationLinks } from './conversation-links'
 import { registerRelayIpc, RelayService } from './relay'
 import { CodexTarget } from './codex-target'
@@ -213,12 +214,33 @@ else {
     }
     ipcMain.handle('pinekin:mcp-status', (event, ...args) => { checkMcp(event, args, 0); return sharing.status() })
     ipcMain.handle('pinekin:mcp-stop', (event, ...args) => { checkMcp(event, args, 0); sharing.clear() })
+    const pairing = new McpPairing(app.getPath('userData'))
+    const script = join(app.isPackaged ? process.resourcesPath : join(here, '../..'), 'scripts', 'pinekin-mcp.mjs')
+    ipcMain.handle('pinekin:mcp-pairs', async (event, ...args) => {
+      checkMcp(event, args, 0)
+      const enabled = await Promise.all(shareClients.map(client => pairing.has(client)))
+      assertSender(event); return shareClients.filter((_, i) => enabled[i])
+    })
+    ipcMain.handle('pinekin:mcp-pair', async (event, ...args) => {
+      checkMcp(event, args, 1)
+      const pair = await pairing.create(args[0], () => assertSender(event))
+      assertSender(event); return mcpConfig(script, pair)
+    })
+    ipcMain.handle('pinekin:mcp-forget', async (event, ...args) => {
+      checkMcp(event, args, 1)
+      if (sharing.status()?.caller === args[0]) sharing.clear()
+      await pairing.forget(args[0]); assertSender(event)
+    })
     ipcMain.handle('pinekin:mcp-grant', async (event, ...args) => {
       checkMcp(event, args, 2)
-      const { caller, socket, token, expires } = await sharing.grant(args[0], args[1], () => assertSender(event))
-      const script = join(app.isPackaged ? process.resourcesPath : join(here, '../..'), 'scripts', 'pinekin-mcp.mjs')
-      const config = mcpConfig(script, { caller, socket, token })
-      return { config, expires }
+      const guard = () => assertSender(event)
+      const grant = await sharing.grant(args[0], args[1], guard)
+      try {
+        const paired = await pairing.has(grant.caller)
+        if (paired) await pairing.publish(grant, guard)
+        guard()
+        return { config: paired ? '' : mcpConfig(script, grant), expires: grant.expires }
+      } catch (error) { sharing.clear(); throw error }
     })
     let choosingSource = false
     ipcMain.handle('pinekin:source-actions-inspect', (event, id: unknown) => { assertSender(event); return sourceActions.inspect(entryIdSchema.parse(id)) })
