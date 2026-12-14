@@ -7,7 +7,9 @@ import { entryIdSchema } from '../core/sources'
 import type { SourceBrowser } from './source-browser'
 import { digest } from './conversation-links'
 
-const callerSchema = z.enum(['codex', 'claude-code'])
+import { shareClients } from '../core/mcp-config'
+
+const callerSchema = z.enum(shareClients)
 const requestSchema = z.strictObject({ caller: callerSchema, token: z.string().regex(/^[a-f0-9]{64}$/), workspace: z.string().max(4096), name: z.string(), args: z.unknown() })
 const denied = '授权已失效或会话已变化。'
 const ttl = 15 * 60_000

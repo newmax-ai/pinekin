@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { McpShare } from '../src/main/mcp-share'
+import { mcpConfig } from '../src/core/mcp-config'
 import type { SourceEntry } from '../src/core/sources'
 import type { SourceTransfer } from '../src/main/source-transfer'
 
@@ -56,6 +57,17 @@ it.skipIf(process.platform === 'win32')('真实 stdio 进程：单会话查找�
   expect((await call('pinekin_unlink')).isError).toBe(true)
   share.clear()
   expect((await call('pinekin_get_context')).isError).toBe(true)
+})
+it.skipIf(process.platform === 'win32').each(['deepseek', 'qwen-code'] as const)('%s 的实验配置可由本地桥读取，其他调用方不可复用', async caller => {
+  const grant = await share.grant(id, caller)
+  const config = JSON.parse(mcpConfig(resolve('scripts/pinekin-mcp.mjs'), grant))
+  const server = caller === 'deepseek' ? config[0].config : config.mcpServers.pinekin
+  if (caller === 'deepseek') expect(server.transport).toBe('stdio')
+  expect(server.args[1]).toBe(caller)
+  const call = await client(server.args[2], caller, root, server.env.PINEKIN_GRANT)
+  expect(JSON.stringify(await call('pinekin_get_context'))).toContain('仅测试上下文')
+  const other = await client(server.args[2], 'codex', root, server.env.PINEKIN_GRANT)
+  expect((await other('pinekin_get_context')).isError).toBe(true)
 })
 it.skipIf(process.platform === 'win32')('不允许跨项目、跨调用方、授权过期或来源被替换', async () => {
   const { socket, token } = await share.grant(id, 'claude-code'); secret = token

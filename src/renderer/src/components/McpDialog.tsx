@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { McpAPI } from '../../../core/source-actions'
+import { clientLabel, shareClients, type ShareClient } from '../../../core/mcp-config'
 import { DsButton, DsDialog, DsDialogHeader } from './ui'
 
 export function McpDialog({ id, title, workspace, api, onDismiss, returnFocus }: {
@@ -17,7 +18,7 @@ export function McpDialog({ id, title, workspace, api, onDismiss, returnFocus }:
     const timer = window.setTimeout(() => { setStatus(null); setConfig('') }, Math.max(0, status.expires - Date.now()))
     return () => clearTimeout(timer)
   }, [status])
-  async function change(caller?: 'codex' | 'claude-code') {
+  async function change(caller?: ShareClient) {
     setBusy(true); setError('')
     try {
       if (!caller) { await api.mcpStop(); setStatus(null); setConfig(''); return }
@@ -32,11 +33,10 @@ export function McpDialog({ id, title, workspace, api, onDismiss, returnFocus }:
       <strong className="source-target-path">{title}</strong><code className="source-target-path">{workspace}</code>
       {status === null && <>
         <p className="source-target-description">允许所选客户端在此目录读取本会话标题、可读原文及后续新增消息，有效期 15 分钟。客户端可能将内容发给模型。不会自动更改客户端配置。</p>
-        <div className="source-target-options"><DsButton disabled={busy} onClick={() => void change('codex')}>授权给 Codex</DsButton>
-          <DsButton disabled={busy} onClick={() => void change('claude-code')}>授权给 Claude Code</DsButton></div>
+        <div className="source-target-options">{shareClients.map(caller => <DsButton key={caller} disabled={busy} onClick={() => void change(caller)}>授权给 {clientLabel[caller]}</DsButton>)}</div>
       </>}
       {status && <>
-        <p className="source-target-description">{status.id === id ? '此会话' : '另一条会话'}已授权给 {status.caller === 'codex' ? 'Codex' : 'Claude Code'}，至 {new Date(status.expires).toLocaleTimeString()}。关闭面板不会停止分享。</p>
+        <p className="source-target-description">{status.id === id ? '此会话' : '另一条会话'}已授权给 {clientLabel[status.caller as ShareClient]}，至 {new Date(status.expires).toLocaleTimeString()}。关闭面板不会停止分享。</p>
         {config && <><p className="source-target-description">以下配置含临时密钥，仅在本次面板显示。仅交给可信的本机客户端，不要提交到仓库。需要 Node.js，启动目录须与上方工作区相同。</p>
           <details><summary>显示临时配置</summary><pre className="source-target-setting-path">{config}</pre></details></>}
         <DsButton disabled={busy} onClick={() => void change()}>停止分享</DsButton>

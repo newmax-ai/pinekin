@@ -66,7 +66,7 @@ export interface CodexProjectList { projects: CodexSavedProject[]; warning?: str
 export type CodexContinueDestination = NativeContinueDestination
 export interface McpAPI {
   mcpStatus(): Promise<{ id: string; caller: string; expires: number } | null>
-  mcpGrant(id: string, caller: 'codex' | 'claude-code'): Promise<{ config: string; expires: number }>
+  mcpGrant(id: string, caller: import('./mcp-config').ShareClient): Promise<{ config: string; expires: number }>
   mcpStop(): Promise<void>
 }
 export interface SourceActionsAPI extends HandoffAPI, Partial<RelayAPI>, Partial<McpAPI> {

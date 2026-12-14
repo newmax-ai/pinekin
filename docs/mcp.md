@@ -4,6 +4,11 @@
 
 在可信的本机客户端使用面板里的临时配置（Codex：TOML，Claude Code：JSON），从显示的同一工作目录启动。需要可以执行 `node` 的环境。不要把配置写入共享项目或版本库；用完删除客户端里的临时项。桥接命令为 `node scripts/pinekin-mcp.mjs` 加调用方和本机套接字，密钥通过环境变量传入。配置只在首个面板里显示；丢失时停止后重新授权。Pinekin 不写客户端配置、不联网，客户端如何处理或上传上下文由用户自行判断。
 
+## 扩展目标（2026-12-14）
+
+- Qwen Code：依据官方《Connect Qwen Code to tools via MCP》的本地 stdio 配置，生成 `mcpServers` JSON；DeepSeek Harness：依据 `deepseek-ai/deepseek-harness` 的 `packages/mcp/mcp-client/README.md`，生成一个 `@deepseek-ai/dsh-mcp-client` 配置项数组，供确认兼容后人工合入相应作用域。二者仅验证桥接，不表示客户端真实接收。未自动设置目录，不要将密钥保存到项目仓库。
+- Cindy 官方仓库说明和 WorkBuddy 桌面任务文档提到 MCP，但本次没有核实对应桌面版本的本地配置、项目定位与撤销契约，保留通用文件路径。四个目标均未开放原生历史写入；MCP 读取不等于官方迁入事务。
+
 ## 能力与边界
 
 - 独立 stdio 桥支持 MCP 经典 `initialize`、`notifications/initialized`、`ping`、`tools/list` 和 `tools/call`，协议最高协商至 `2025-11-25`。只在 macOS/Linux 开放本地 Unix 套接字，Windows 未支持。

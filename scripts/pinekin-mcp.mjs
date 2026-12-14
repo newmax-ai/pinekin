@@ -11,7 +11,7 @@ const tools = [
   inputSchema: { type: 'object', properties: param ? { [param]: { type: 'string' } } : {}, required: param === 'cursor' ? [param] : [], additionalProperties: false } }))
 function request(name, args) {
   return new Promise((resolve, reject) => {
-    if (!token || !path || !['codex','claude-code'].includes(caller)) return reject()
+    if (!token || !path || !['codex','claude-code','deepseek','qwen-code'].includes(caller)) return reject()
     const socket = connect(path); let data = ''
     socket.setTimeout(30000, () => socket.destroy(new Error()))
     socket.setEncoding('utf8').on('error', reject).on('connect', () => {

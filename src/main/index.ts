@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, clipboard, ClipboardItem, shell, t
 import { join, dirname } from 'node:path'
 import { SourceActions } from './source-actions'
 import { McpShare } from './mcp-share'
+import { mcpConfig } from '../core/mcp-config'
 import { ConversationLinks } from './conversation-links'
 import { registerRelayIpc, RelayService } from './relay'
 import { CodexTarget } from './codex-target'
@@ -216,8 +217,7 @@ else {
       checkMcp(event, args, 2)
       const { caller, socket, token, expires } = await sharing.grant(args[0], args[1], () => assertSender(event))
       const script = join(app.isPackaged ? process.resourcesPath : join(here, '../..'), 'scripts', 'pinekin-mcp.mjs')
-      const config = caller === 'codex' ? `[mcp_servers.pinekin]\ncommand = "node"\nargs = ${JSON.stringify([script, caller, socket])}\nenv = { PINEKIN_GRANT = "${token}" }`
-        : JSON.stringify({ mcpServers: { pinekin: { command: 'node', args: [script, caller, socket], env: { PINEKIN_GRANT: token } } } }, null, 2)
+      const config = mcpConfig(script, { caller, socket, token })
       return { config, expires }
     })
     let choosingSource = false

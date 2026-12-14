@@ -100,6 +100,8 @@ macTest('只读分享：打开不授权、显式授权后可撤销，不碰系�
   await page.getByRole('menuitem', { name: 'MCP 只读分享' }).click()
   await expect(page.getByRole('dialog').getByText(project, { exact: true })).toBeVisible()
   expect(await page.evaluate(() => window.staithe.sourceActions!.mcpStatus!())).toBeNull()
+  await expect(page.getByRole('button', { name: '授权给 Qwen Code（实验）' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: '授权给 DeepSeek Harness（实验）' })).toBeEnabled()
   await page.getByRole('button', { name: '授权给 Claude Code' }).click()
   await expect(page.getByRole('button', { name: '停止分享' })).toBeVisible()
   expect((await page.evaluate(() => window.staithe.sourceActions!.mcpStatus!()))?.caller).toBe('claude-code')
