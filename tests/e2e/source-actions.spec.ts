@@ -92,6 +92,36 @@ test.afterEach(async () => {
   } finally { await app?.close(); await rm(root, { recursive: true, force: true }) }
 })
 
+macTest('只读分享：打开不授权、显式授权后可撤销，不碰系统剪贴板', async () => {
+  const { spawn } = await import('node:child_process'), { createInterface } = await import('node:readline')
+  const project = join(root, 'synthetic-project')
+  await writeFile(join(root, '.codex', 'sessions', 'synthetic.jsonl'), codexFixture([codexMeta({ cwd: project }), codexMessage()]))
+  await connect('Codex'); await more()
+  await page.getByRole('menuitem', { name: 'MCP 只读分享' }).click()
+  await expect(page.getByRole('dialog').getByText(project, { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => window.staithe.sourceActions!.mcpStatus!())).toBeNull()
+  await page.getByRole('button', { name: '授权给 Claude Code' }).click()
+  await expect(page.getByRole('button', { name: '停止分享' })).toBeVisible()
+  expect((await page.evaluate(() => window.staithe.sourceActions!.mcpStatus!()))?.caller).toBe('claude-code')
+  const config = JSON.parse(await page.getByRole('dialog').locator('details pre').textContent() ?? '{}').mcpServers.pinekin
+  expect(config.args[0]).toBe(resolve('scripts/pinekin-mcp.mjs'))
+  const child = spawn(process.execPath, config.args, { cwd: project, env: config.env, stdio: 'pipe' })
+  try {
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+    const send = (method: string, id?: number) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, id, params: { name: 'pinekin_get_context' } }) + '\n')
+    send('initialize', 1); await lines.next(); send('notifications/initialized'); send('tools/call', 2)
+    expect((await lines.next()).value).toContain('合成 Codex 问题')
+    await page.getByRole('button', { name: '停止分享' }).click()
+    await expect(page.getByRole('button', { name: '授权给 Codex' })).toBeEnabled()
+    send('tools/call', 3)
+    const denied = await lines.next()
+    if (denied.done) throw new Error('桥接进程未返回撤销结果')
+    expect(JSON.parse(denied.value).result.isError).toBe(true)
+  } finally { child.kill() }
+  expect(await page.evaluate(() => window.staithe.sourceActions!.mcpStatus!())).toBeNull()
+  expect(await app.evaluate(() => (globalThis as unknown as { actionTest: State }).actionTest.copied)).toEqual([])
+})
+
 macTest('关联会话：合成两端保存增量，定位请求不推进，人工确认后进度落盘', async () => {
   const path = join(root, '.codex', 'sessions', 'synthetic.jsonl')
   const messages = [{ role: 'user' as const, content: '整理项目方案，保留已有结论。' }, { role: 'assistant' as const, content: '先明确目标，再逐项验证实际能力。' }]

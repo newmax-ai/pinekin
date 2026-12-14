@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import type { SourceContent } from '../../../core/sources'
 import type { RelayAPI, SourceActionCapabilities } from '../../../core/source-actions'
 import { RelayDialog } from './RelayDialog'
+import { McpDialog } from './McpDialog'
+import type { McpAPI } from '../../../core/source-actions'
 import { buildSourceTranscript } from '../../../core/source-transcript'
 import { DsButton, DesignIcon, DsDialogPresence } from './ui'
 import { SourceTargetDialog } from './SourceTargetDialog'
@@ -23,6 +25,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
   const [menuOpen, setMenuOpen] = useState(false)
   const [readingNotesId, setReadingNotesId] = useState<string>()
   const [relayId, setRelayId] = useState<string>()
+  const [shareId, setShareId] = useState<string>()
   const [targetMode, setTargetMode] = useState<'continue' | 'configure'>()
   const targetEpoch = useRef(0), currentDisabled = useRef(disabled)
   currentDisabled.current = disabled
@@ -123,7 +126,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
     return () => document.removeEventListener('pointerdown', outside)
   }, [menuOpen])
   useEffect(() => { closeTarget() }, [entryId])
-  useEffect(() => { setReadingNotesId(undefined); setRelayId(undefined) }, [entryId, disabled, !!content])
+  useEffect(() => { setReadingNotesId(undefined); setRelayId(undefined); setShareId(undefined) }, [entryId, disabled, !!content])
   useEffect(() => { if (disabled) { setMenuOpen(false); closeTarget() } }, [disabled])
   function closeTarget() { targetEpoch.current += 1; setTargetMode(undefined) }
   function chooseTarget(mode: 'continue' | 'configure') { targetEpoch.current += 1; setMenuOpen(false); setFeedback(undefined); setTargetMode(mode) }
@@ -204,12 +207,14 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
       </div>
       <div className="source-actions-menu-separator" role="separator" />
       <div role="group" aria-label="设置与说明">
+        {api?.mcpStatus && api.mcpGrant && api.mcpStop && capability?.value?.shareWorkspace && <button role="menuitem" aria-haspopup="dialog" onClick={() => { setMenuOpen(false); setShareId(entryId) }}><DesignIcon name="link" size={16} />MCP 只读分享</button>}
         {showNativeTargets && (api?.configureTarget || api?.configureCodex) && <button role="menuitem" disabled={!hasMessages} onClick={() => chooseTarget('configure')}><DesignIcon name="settings" size={16} />接续目标设置</button>}
         {api && capability?.value?.original.available && <button role="menuitem" title="定位原 App 中的这条会话，不创建副本"
           disabled={disabled || busy} onClick={() => void run('open')}><DesignIcon name="history" size={16} />查看原会话</button>}
         <button role="menuitem" aria-haspopup="dialog" onClick={() => { setMenuOpen(false); setReadingNotesId(entryId) }}><DesignIcon name="info" size={16} />读取说明</button>
       </div>
     </DsMenu>
+    <DsDialogPresence>{shareId === entryId && api && content && capability?.value?.shareWorkspace && !disabled && <McpDialog key={entryId} id={entryId} title={content.session.title} workspace={capability.value.shareWorkspace} api={api as McpAPI} returnFocus={trigger.current} onDismiss={() => setShareId(undefined)} />}</DsDialogPresence>
     <DsDialogPresence>{relayId === entryId && relay && content && !disabled && <RelayDialog key={entryId} id={entryId} api={relay} returnFocus={trigger.current}
       onDismiss={changed => { if (currentId.current === entryId) { setRelayId(undefined); if (changed) setAttempt(value => value + 1) } }} />}</DsDialogPresence>
     <DsDialogPresence>{readingNotesId === entryId && content && !disabled && <SourceReadNotesDialog warnings={content.warnings}

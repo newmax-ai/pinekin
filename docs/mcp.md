@@ -1,0 +1,12 @@
+# 本机 MCP 只读分享（实验）
+
+在有明确工作区的普通会话中选择「更多 → MCP 只读分享」，确认标题与工作区，再选 Codex 或 Claude Code。打开面板不授权。一次只分享一条会话，限 15 分钟，含授权期间继续增加的可读历史。退出、重新载入、断开任意来源或点「停止分享」会撤销。撤销不删除对方已接收的内容。
+
+在可信的本机客户端使用面板里的临时配置（Codex：TOML，Claude Code：JSON），从显示的同一工作目录启动。需要可以执行 `node` 的环境。不要把配置写入共享项目或版本库；用完删除客户端里的临时项。桥接命令为 `node scripts/pinekin-mcp.mjs` 加调用方和本机套接字，密钥通过环境变量传入。配置只在首个面板里显示；丢失时停止后重新授权。Pinekin 不写客户端配置、不联网，客户端如何处理或上传上下文由用户自行判断。
+
+## 能力与边界
+
+- 独立 stdio 桥支持 MCP 经典 `initialize`、`notifications/initialized`、`ping`、`tools/list` 和 `tools/call`，协议最高协商至 `2025-11-25`。只在 macOS/Linux 开放本地 Unix 套接字，Windows 未支持。
+- `pinekin_search_conversations` 只匹配已授权单条标题；`pinekin_get_context` 返回首页；`pinekin_get_changes` 传上次返回的 `cursor` 续读，`hasMore` 为假后仍可用最后一次游标取新增。每页至多 50 条、16000 个 UTF-16 单元；跨页消息按 `position`、`offset` 拼接。游标仅在当前授权内有效，最多保留 256 个，历史变化须重读。沿用来源文本读取预算和过滤规则，附件、工具权限和运行状态不转移。
+- 主进程只提供 `mcpStatus`、`mcpGrant`、`mcpStop` 三个具名入口。调用方标签和工作目录仅防止配置串用，不是进程身份认证；实际授权凭据是临时密钥，持有配置的同用户进程可能模拟调用方。默认关闭，不落盘保存密钥或正文，不允许工具指定文件路径、任意会话 ID、写入或执行历史。
+- 2026-12-14 在隔离目录运行 `node_modules/.bin/vitest run --config verification/vitest.mcp.config.ts`：Codex CLI 0.140.0 通过临时线程直接调用 `pinekin_get_context` 读回合成标记；Claude Code 2.1.319 只验证 `mcp list` 连接状态。Electron 隔离用例用面板生成的 Claude Code 配置启动真实 Node 子进程，读取后撤销。未调用实际模型，未验证 Claude Code 自身读回或正式安装包。

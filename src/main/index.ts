@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, clipboard, ClipboardItem, shell, type IpcMainInvokeEvent } from 'electron'
 import { join, dirname } from 'node:path'
 import { SourceActions } from './source-actions'
+import { McpShare } from './mcp-share'
 import { ConversationLinks } from './conversation-links'
 import { registerRelayIpc, RelayService } from './relay'
 import { CodexTarget } from './codex-target'
@@ -40,6 +41,7 @@ let importer: ImportCoordinator | undefined
 let choosingImport = false
 let handoffService: HandoffService | undefined
 let relay: RelayService | undefined
+let mcp: McpShare | undefined
 // 显示名与存储身份分离，沿用旧包名对应的目录，不搬动或重写已有档案。
 const dataOverride = !app.isPackaged && (process.env.STAITHE_DATA_DIR || process.env.EMBER_DATA_DIR)
 app.setPath('userData', dataOverride || join(app.getPath('appData'), '@newmax-ai/ember'))
@@ -71,9 +73,9 @@ function createWindow() {
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
-  window.webContents.on('did-start-loading', () => { importer?.clear(); handoffService?.clear(); relay?.clear() })
+  window.webContents.on('did-start-loading', () => { importer?.clear(); handoffService?.clear(); relay?.clear(); mcp?.clear() })
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-  window.on('closed', () => { window = null; rendererReady = false; importer?.clear(); handoffService?.clear(); relay?.clear() })
+  window.on('closed', () => { window = null; rendererReady = false; importer?.clear(); handoffService?.clear(); relay?.clear(); mcp?.clear() })
   if (import.meta.env.DEV && process.env.ELECTRON_RENDERER_URL) void window.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void window.loadFile(join(here, '../renderer/index.html'))
 }
@@ -202,6 +204,22 @@ else {
       }, guard),
     })
     registerRelayIpc<IpcMainInvokeEvent>({ handle: (channel, handler) => { ipcMain.handle(channel, handler) }, assertSender, service: relay })
+    const sharing = new McpShare(sourceBrowser)
+    mcp = sharing
+    const checkMcp = (event: IpcMainInvokeEvent, args: unknown[], count: number) => {
+      assertSender(event)
+      if (args.length !== count) throw new Error('无效的分享参数。')
+    }
+    ipcMain.handle('pinekin:mcp-status', (event, ...args) => { checkMcp(event, args, 0); return sharing.status() })
+    ipcMain.handle('pinekin:mcp-stop', (event, ...args) => { checkMcp(event, args, 0); sharing.clear() })
+    ipcMain.handle('pinekin:mcp-grant', async (event, ...args) => {
+      checkMcp(event, args, 2)
+      const { caller, socket, token, expires } = await sharing.grant(args[0], args[1], () => assertSender(event))
+      const script = join(app.isPackaged ? process.resourcesPath : join(here, '../..'), 'scripts', 'pinekin-mcp.mjs')
+      const config = caller === 'codex' ? `[mcp_servers.pinekin]\ncommand = "node"\nargs = ${JSON.stringify([script, caller, socket])}\nenv = { PINEKIN_GRANT = "${token}" }`
+        : JSON.stringify({ mcpServers: { pinekin: { command: 'node', args: [script, caller, socket], env: { PINEKIN_GRANT: token } } } }, null, 2)
+      return { config, expires }
+    })
     let choosingSource = false
     ipcMain.handle('pinekin:source-actions-inspect', (event, id: unknown) => { assertSender(event); return sourceActions.inspect(entryIdSchema.parse(id)) })
     ipcMain.handle('pinekin:source-actions-open-original', (event, id: unknown) => { assertSender(event); return sourceActions.openOriginal(entryIdSchema.parse(id), () => assertSender(event)) })
@@ -220,7 +238,7 @@ else {
     ipcMain.handle('pinekin:sources-cancel', (event, id: unknown) => { assertSender(event); return sourceBrowser.cancel(connectionIdSchema.parse(id)) })
     ipcMain.handle('pinekin:sources-disconnect', (event, id: unknown) => {
       assertSender(event); const connection = connectionIdSchema.parse(id)
-      relay?.clear()
+      relay?.clear(); mcp?.clear()
       return sourceBrowser.disconnect(connection)
     })
     ipcMain.handle('pinekin:sources-auto-connect', async (event, rawSource: unknown) => {

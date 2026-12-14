@@ -45,7 +45,8 @@ export class SourceActions {
     const { state } = await this.inspectOriginal(entry)
     const canExportDelta = (entry.source === 'codex' || entry.source === 'newmax') && await this.deps.canExportDelta?.(entry).catch(() => false)
     const relay = await this.deps.relayCapabilities?.(entry).catch(() => ({}))
-    return { original: state, targets: await this.deps.targets?.() ?? [], ...relay, ...(canExportDelta ? { canExportDelta } : {}) }
+    const share = entry.workspace && (!entry.kind || entry.kind === 'conversation') && this.deps.platform !== 'win32' ? { shareWorkspace: entry.workspace } : {}
+    return { original: state, targets: await this.deps.targets?.() ?? [], ...share, ...relay, ...(canExportDelta ? { canExportDelta } : {}) }
   }
   async openOriginal(rawId: string, assertAllowed = () => {}): Promise<{ status: 'requested'; app: string }> {
     const id = entryIdSchema.parse(rawId)

@@ -30,6 +30,7 @@ export interface RelayAPI {
   unlinkRelay(id: string, ref: string): Promise<void>
 }
 export interface SourceActionCapabilities {
+  shareWorkspace?: string
   hasRelay?: boolean
   canExportDelta?: boolean
   original: SourceActionAvailability
@@ -58,7 +59,12 @@ export interface CodexProjectPreview { token: string; path: string; name: string
 export interface CodexSavedProject { id: string; name: string; path: string; reason?: string }
 export interface CodexProjectList { projects: CodexSavedProject[]; warning?: string }
 export type CodexContinueDestination = NativeContinueDestination
-export interface SourceActionsAPI extends HandoffAPI, Partial<RelayAPI> {
+export interface McpAPI {
+  mcpStatus(): Promise<{ id: string; caller: string; expires: number } | null>
+  mcpGrant(id: string, caller: 'codex' | 'claude-code'): Promise<{ config: string; expires: number }>
+  mcpStop(): Promise<void>
+}
+export interface SourceActionsAPI extends HandoffAPI, Partial<RelayAPI>, Partial<McpAPI> {
   inspect(id: string): Promise<SourceActionCapabilities>
   openOriginal(id: string): Promise<{ status: 'requested'; app: string }>
   exportText(text: string): Promise<boolean>

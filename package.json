@@ -70,6 +70,7 @@
       "resources/pinekin.png",
       "resources/pinekin-macos.png"
     ],
+    "extraResources": ["scripts/pinekin-mcp.mjs"],
     "protocols": [
       {
         "name": "Pinekin 本地会话",
