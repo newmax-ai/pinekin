@@ -204,7 +204,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
     <div className="source-actions-buttons" aria-busy={disabled || busy || (!!api && !capability)}>
       <DsButton ref={trigger} aria-label="更多会话操作" aria-haspopup="menu" aria-expanded={menuOpen} disabled={disabled || busy || !content}
         variant="tertiary" iconOnly iconRelaxed onClick={() => setMenuOpen(value => !value)}><DesignIcon name="more" /></DsButton>
-      {routes.length > 1 && <DsButton ref={routerTrigger} aria-haspopup="dialog" disabled={disabled || busy || !hasMessages}
+      {relay && <DsButton ref={routerTrigger} aria-haspopup="dialog" disabled={disabled || busy || !hasMessages || !routes.length}
         onClick={() => { setMenuOpen(false); setRouterId(entryId) }}>在其他 App 继续</DsButton>}
       {api && <DsButton variant="primary" aria-label={copied?.id === entryId ? '已复制' : handoffLabel} title={`${saveHandoff ? '保存' : '复制'}包含完整可读历史的通用 Markdown 文件；原附件需另行添加`}
         disabled={disabled || busy} onClick={() => void run(saveHandoff ? 'handoff-save' : 'handoff-copy')}>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { RelayAPI, RelayEvent, RelayItem, RelayPreview } from '../../../core/source-actions'
 import { DsButton, DsDialog, DsDialogHeader } from './ui'
 import { PairPicker } from './PairPicker'
+import { taskLabels, type TaskPurpose } from '../../../core/source-actions'
 
 export function RelayDialog({ id, api, onDismiss, returnFocus }: {
   id: string; api: RelayAPI; onDismiss(changed?: boolean): void; returnFocus: HTMLElement | null
@@ -15,7 +16,15 @@ export function RelayDialog({ id, api, onDismiss, returnFocus }: {
   const [error, setError] = useState(''), [notice, setNotice] = useState('')
   const generation = useRef(0)
   const conflict = !!plan?.repeated || !!plan?.count && !!plan.peerCount
-  const pending = plan && (saved ? { token: plan.token, count: plan.count } : plan.pending)
+  const [purpose, setPurpose] = useState<TaskPurpose>()
+  const task = plan?.assignment
+  const pending = plan && (saved ? { token: plan.token, count: plan.count, purpose } : plan.pending)
+  function exportTask(kind: TaskPurpose) {
+    if (!plan || !api.exportTask) return
+    void run(async () => {
+      if (await api.exportTask!(id, plan.token, kind)) { setPurpose(kind); setSaved(true) }
+    })
+  }
   const close = () => onDismiss()
   async function run(work: () => Promise<void>) {
     if (busy) return
@@ -34,7 +43,7 @@ export function RelayDialog({ id, api, onDismiss, returnFocus }: {
     return () => { generation.current++ }
   }, [id, api])
   function choose(item?: RelayItem) {
-    setSelected(item); setPlan(undefined); setSaved(false); setUnlink(false); setError(''); setNotice('')
+    setSelected(item); setPlan(undefined); setSaved(false); setPurpose(undefined); setUnlink(false); setError(''); setNotice('')
     if (item?.available) void run(async () => {
       const preview = await api.previewRelay(id, item.ref)
       setSelected(preview); setPlan(preview)
@@ -78,9 +87,20 @@ export function RelayDialog({ id, api, onDismiss, returnFocus }: {
             {plan.sample && <><p className="source-target-location-label">当前会话首条新增节选</p><div className="source-target-setting-path">{plan.sample}</div></>}
             {plan.peerSample && <><p className="source-target-location-label">对方首条新增节选</p><div className="source-target-setting-path">{plan.peerSample}</div></>}
             <p className="source-target-description">{plan.repeated ? '新增内容疑似包含上次交接的原文，请人工核对，避免传回相同内容。' : conflict ? '两边都有新消息。请先手动核对分支，暂不打开或合并。' : '仅保存尚未确认的新增文本。打开会话不会发送文件。'}</p>
-            {pending && <p className="source-target-description">上次已保存 {pending.count} 条。请手动添加文件并发送，核实对方收到后再确认这 {pending.count} 条。</p>}
+            {task && <p className="source-target-description">{taskLabels[task.purpose]} · {task.state === 'accepted' ? '发起方已验收' : task.state === 'returned' ? '结果已带回，等待发起方验收' : task.role === 'sender' ? '等待对方带回结果' : '处理后请从本会话带回结果'}</p>}
+            {pending && <p className="source-target-description">{pending.purpose && `${taskLabels[pending.purpose]} · `}上次已保存 {pending.count} 条。请手动添加文件并发送，核实对方收到后再确认这 {pending.count} 条。</p>}
+            {!conflict && !pending && api.exportTask && plan.count > 0 && <div className="source-target-options">
+              {(!task || task.state === 'accepted') && <>
+                <DsButton disabled={busy} onClick={() => exportTask('implement')}>保存开发任务</DsButton>
+                <DsButton disabled={busy} onClick={() => exportTask('review')}>保存审查任务</DsButton>
+              </>}
+              {task?.role === 'receiver' && task.state === 'waiting' && <DsButton disabled={busy} onClick={() => exportTask('result')}>保存接力结果</DsButton>}
+            </div>}
+            {!conflict && task?.state === 'returned' && task.role === 'sender' && api.acceptTask && <DsButton disabled={busy} onClick={() => void run(async () => {
+              await api.acceptTask!(id, plan.token); choose(); setNotice('已记录你对结果的验收。')
+            })}>确认验收结果</DsButton>}
             <div className="source-target-options">
-              {!conflict && plan.count > 0 && !saved && <DsButton variant="primary" disabled={busy} onClick={() => void run(async () => setSaved(await api.exportRelay(id, plan.token)))}>保存 {plan.count} 条新增</DsButton>}
+              {!conflict && plan.count > 0 && !saved && !pending?.purpose && !(task?.role === 'receiver' && task.state === 'waiting') && <DsButton variant="primary" disabled={busy} onClick={() => void run(async () => setSaved(await api.exportRelay(id, plan.token)))}>保存 {plan.count} 条新增</DsButton>}
               {!conflict && plan.count > 0 && api.exportBrief && <DsButton disabled={busy} title="仅摘录近期原文和决策、待办线索，不代替完整交接" onClick={() => void run(async () => {
                 if (await api.exportBrief!(id, plan.token)) setNotice('摘录已保存，不改变交接进度。')
               })}>保存本地摘录</DsButton>}

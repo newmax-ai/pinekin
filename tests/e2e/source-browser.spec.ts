@@ -648,7 +648,7 @@ test('App 多选列表在浅深主题与窄窗口不溢出，Space 勾选、Ente
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 680))
-    await expect(page.locator('.sidebar-section .nav-item')).toHaveText(['连接 App', '所有会话'])
+    await expect(page.locator('.sidebar-section .nav-item')).toHaveText(['连接 App', '跨 App 对话', '所有会话'])
     await page.getByRole('button', { name: '连接 App', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '连接来源 App' })
     await expect(dialog.getByRole('switch', { name: supportsDatabaseSources ? '连接 NewMax' : '连接 Claude Code', exact: true })).toBeFocused()

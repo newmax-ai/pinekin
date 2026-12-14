@@ -6,10 +6,12 @@ import { z } from 'zod'
 import { sourceSchema, type BrowsableSource } from '../core/sources'
 import type { HandoffInput } from '../core/handoff'
 import type { SourceTransfer } from './source-transfer'
+import type { TaskPurpose } from '../core/source-actions'
 
 const key = z.string().regex(/^[a-f0-9]{64}$/)
 const checkpoint = z.strictObject({ count: z.number().int().positive().max(100_000), digest: key, start: z.number().int().positive(), evidence: z.literal('user'), at: z.iso.datetime() })
 const linkSchema = z.strictObject({
+  assignment: z.strictObject({ senderOrigin: z.boolean(), purpose: z.enum(['implement', 'review']), state: z.enum(['waiting', 'returned', 'accepted']) }).optional(),
   createdAt: z.iso.datetime().optional(), originConfirmed: checkpoint.optional(), targetConfirmed: checkpoint.optional(),
   conversationId: z.uuid(), receipt: z.uuid(), from: sourceSchema, to: sourceSchema,
   manualTarget: z.strictObject({ count: z.number().int().positive().max(100_000), digest: key }).optional(),
@@ -125,7 +127,15 @@ export class ConversationLinks {
     await this.pending
     return (await this.read()).filter(item => item.origin === endpoint || item.target === endpoint)
   }
-  async updatePair(expected: Link, guard: () => void, confirmation?: { origin: boolean; count: number; digest: string }) {
+  async acceptTask(expected: Link, origin: boolean, guard: () => void) {
+    return this.mutate(links => {
+      const current = links.find(item => item.target === expected.target)
+      if (!current || JSON.stringify(current) !== JSON.stringify(expected)) throw new Error('关联已变化，请重新预览。')
+      if (current.assignment?.state !== 'returned' || current.assignment.senderOrigin !== origin) throw new Error('仅发起方可以验收已带回的结果。')
+      current.assignment.state = 'accepted'
+    }, guard)
+  }
+  async updatePair(expected: Link, guard: () => void, confirmation?: { origin: boolean; count: number; digest: string; purpose?: TaskPurpose }) {
     return this.mutate(links => {
       const i = links.findIndex(item => item.target === expected.target)
       if (i < 0 || JSON.stringify(links[i]) !== JSON.stringify(expected)) throw new Error('关联已变化，请重新预览。')
@@ -134,6 +144,14 @@ export class ConversationLinks {
       const { count, digest } = confirmation
       const start = expected[field]?.count ?? (!confirmation.origin && expected.manualTarget ? expected.manualTarget.count : expected.count)
       if (count <= start) throw new Error('不能重复确认。')
+      const task = links[i].assignment
+      if (confirmation.purpose === 'result') {
+        if (!task || task.state !== 'waiting' || task.senderOrigin === confirmation.origin) throw new Error('当前方向不能带回结果。')
+        task.state = 'returned'
+      } else if (confirmation.purpose) {
+        if (task && task.state !== 'accepted') throw new Error('请先完成当前接力。')
+        links[i].assignment = { senderOrigin: confirmation.origin, purpose: confirmation.purpose, state: 'waiting' }
+      }
       links[i][field] = { count, digest, start, evidence: 'user', at: new Date().toISOString() }
     }, guard)
   }

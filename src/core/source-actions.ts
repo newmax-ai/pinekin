@@ -17,8 +17,12 @@ export interface SourceNativeTarget {
 export interface RelayItem {
   ref: string; app: string; title: string; workspace?: string; available: boolean
 }
+export const taskPurposes = ['implement', 'review', 'result'] as const
+export type TaskPurpose = typeof taskPurposes[number]
+export const taskLabels = { implement: '开发实现', review: '代码审查', result: '带回结果' } as const
 export interface RelayPreview extends RelayItem {
-  repeated?: boolean; pending?: { token: string; count: number }
+  assignment?: { role: 'sender' | 'receiver'; purpose: 'implement' | 'review'; state: 'waiting' | 'returned' | 'accepted' }
+  repeated?: boolean; pending?: { token: string; count: number; purpose?: TaskPurpose }
   token: string; count: number; peerCount: number; sample: string; peerSample: string; canOpen: boolean
 }
 export interface RelayEvent {
@@ -42,6 +46,8 @@ export interface RelayAPI {
   previewRelay(id: string, ref: string): Promise<RelayPreview>
   openRelay(id: string, token: string): Promise<{ status: 'requested' | 'selected'; app: string }>
   exportRelay(id: string, token: string): Promise<boolean>
+  exportTask?(id: string, token: string, purpose: TaskPurpose): Promise<boolean>
+  acceptTask?(id: string, token: string): Promise<void>
   confirmRelay(id: string, token: string): Promise<void>
   unlinkRelay(id: string, ref: string): Promise<void>
 }

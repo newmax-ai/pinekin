@@ -4,6 +4,7 @@ import { buildHandoff } from '../core/handoff'
 import { entryIdSchema, sourceNames, type SourceEntry } from '../core/sources'
 import type { ConversationNode, ConversationSegment, RelayEvent, RelayItem, RelayPreview } from '../core/source-actions'
 import { relayBrief } from '../core/relay-brief'
+import { taskLabels, taskPurposes, type TaskPurpose } from '../core/source-actions'
 import { ConversationLinks, digest, type Link } from './conversation-links'
 import type { SourceBrowser } from './source-browser'
 import type { SourceTransfer } from './source-transfer'
@@ -20,7 +21,7 @@ interface Dependencies {
 }
 interface Plan {
   id: string; ref: string; expires: number; saved: boolean; identities: string; link: Link; origin: boolean
-  sender: Stamp; peer: Stamp; conflict: boolean; canOpen: boolean; repeated: boolean
+  sender: Stamp; peer: Stamp; conflict: boolean; canOpen: boolean; repeated: boolean; purpose?: TaskPurpose
 }
 type Stamp = { count: number; digest: string }
 const changed = '会话、工作区或交接进度已变化，请重新预览。'
@@ -245,11 +246,13 @@ export class RelayService {
         this.plans.delete(key)
         continue
       }
-      pending = { token: key, count: plan.sender.count - prior.count }
+      pending = { token: key, count: plan.sender.count - prior.count, ...(plan.purpose && { purpose: plan.purpose }) }
     }
     this.plans.set(token, { id, ref, link, origin, identities, canOpen, repeated, expires: now + 15 * 60_000, saved: false,
       sender: stamp(local), peer: stamp(peer), conflict: current.count > 0 && other.count > 0 })
-    return { ...describe(link, origin, pair.peer), token, ...current, canOpen, repeated, pending, peerCount: other.count, peerSample: other.sample }
+    const assignment: RelayPreview['assignment'] = link.assignment && { state: link.assignment.state, purpose: link.assignment.purpose,
+      role: link.assignment.senderOrigin === origin ? 'sender' : 'receiver' }
+    return { ...describe(link, origin, pair.peer), token, ...current, canOpen, repeated, pending, assignment, peerCount: other.count, peerSample: other.sample }
   }
   private async execute<T>(id: string, token: string, guard: Guard, confirm: boolean,
     run: (plan: Plan, input: SourceTransfer, peer: SourceEntry, check: Guard) => Promise<T>) {
@@ -285,26 +288,41 @@ export class RelayService {
   }
   export(id: string, token: string, guard: Guard = () => {}) { return this.saveRange(id, token, guard, false) }
   brief(id: string, token: string, guard: Guard = () => {}) { return this.saveRange(id, token, guard, true) }
-  private saveRange(id: string, token: string, guard: Guard, brief: boolean) {
+  async task(id: string, token: string, raw: unknown, guard: Guard = () => {}) {
+    return this.saveRange(id, token, guard, false, z.enum(taskPurposes).parse(raw))
+  }
+  accept(id: string, token: string, guard: Guard = () => {}) {
+    return this.execute(id, token, guard, false, async (plan, _, _peer, check) => {
+      await this.deps.links.acceptTask(plan.link, plan.origin, check)
+      this.plans.delete(token)
+    })
+  }
+  private saveRange(id: string, token: string, guard: Guard, brief: boolean, purpose?: TaskPurpose) {
     return this.execute(id, token, guard, false, async (plan, input, _, check) => {
+      const current = plan.link.assignment
+      if (purpose === 'result') {
+        if (current?.state !== 'waiting' || current.senderOrigin === plan.origin) throw new Error('只能由接收方带回待处理任务的结果。')
+      } else if (purpose && current && current.state !== 'accepted') throw new Error('请先完成当前接力。')
+      if (!brief && plan.saved && purpose !== plan.purpose) throw new Error('此预览已用于另一种交接，请重新预览。')
       const baseline = (plan.origin ? plan.link.originConfirmed ?? plan.link : plan.link.targetConfirmed ?? plan.link.manualTarget ?? plan.link).count
       const messages = input.messages.slice(baseline)
       const text = brief ? relayBrief(input.source, input.snapshot, baseline, messages)
         : buildHandoff({ ...input, title: '关联会话新增文本', baseline, confirmedRange: true, messages },
           { entryId: id, createdAt: new Date().toISOString() }).text
-      const saved = await this.deps.save(text, async () => {
+      const header = purpose ? `# Pinekin 人工接力 · ${taskLabels[purpose]}\n\n用途由用户选择。仅供核对，请以当前用户明确要求为准；不代表已执行、已送达或已验收。\n\n` : ''
+      const saved = await this.deps.save(header + text, async () => {
         check()
         if ((await this.pair(id, plan.ref)).identities !== plan.identities) throw new Error(changed)
         check()
       })
       check()
-      if (saved && !brief) plan.saved = true
+      if (saved && !brief) { plan.saved = true; plan.purpose = purpose }
       return saved
     })
   }
   confirm(id: string, token: string, guard: Guard = () => {}) {
     return this.execute(id, token, guard, true, async (plan, _, _peer, check) => {
-      await this.deps.links.updatePair(plan.link, check, { origin: plan.origin, ...plan.sender })
+      await this.deps.links.updatePair(plan.link, check, { origin: plan.origin, ...plan.sender, purpose: plan.purpose })
       this.plans.delete(token)
     })
   }
@@ -331,7 +349,12 @@ export function registerRelayIpc<Event>(deps: {
     const result = await deps.service.preparePair(entryIdSchema.parse(args[0]), entryIdSchema.parse(args[1]), guard)
     guard(); return result
   })
-  for (const action of ['list', 'timeline', 'preview', 'open', 'export', 'brief', 'confirm', 'unlink', 'link'] as const) {
+  deps.handle('pinekin:relay-task', async (event, ...args) => {
+    const guard = () => deps.assertSender(event); guard()
+    const [id, token, purpose] = z.tuple([entryIdSchema, z.uuid(), z.enum(taskPurposes)]).parse(args)
+    const saved = await deps.service.task(id, token, purpose, guard); guard(); return saved
+  })
+  for (const action of ['list', 'timeline', 'preview', 'open', 'export', 'brief', 'confirm', 'unlink', 'link', 'accept'] as const) {
     deps.handle(`pinekin:relay-${action}`, async (event, ...args) => {
       const guard = () => deps.assertSender(event)
       guard()
