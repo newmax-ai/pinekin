@@ -8,6 +8,12 @@
 
 **通用目标机制及 Codex、NewMax 独立适配已实现，但没有完成全部 App 的接续，也没有据此宣称 NewMax GUI 与下一轮模型调用已验收。** NewMax 需要提供 `newmax.native-transfer` v1 正式接口的目标版本；macOS / Linux / Windows 注册（Windows 使用命名管道，见 [专项边界](newmax-target.md)）。按用户选择，仅移除未接通 App 的迁移入口：Claude Code、Cindy、DeepSeek Harness、WorkBuddy、Qwen Code 不再列出灰色占位和缺口说明，但来源连接与读取保持不变。缺口保留在本文研究表中，不能将暂未接通断言为上游永远不可能实现。
 
+## 本机关联（2026-12-14，实机待验收）
+
+Codex 创建或按回执复用、NewMax 正式回读成功后，两个适配器共用主进程 `ConversationLinks` 实例。在 `userData/conversation-links.json` v1 中记录对话 UUID、来源和目标类型、两端身份摘要、回执 UUID、文本条数及角色与原文的整体摘要。身份取 App、条目文件位置和原生 ID（来源缺失 ID 时用 opaque ID）；NewMax 目标按正式数据目录下的 `newmax.db`，Codex 按回执中的日志位置计算。不额外保存正文、标题、明文路径、项目或令牌。既有原生迁移备份规则不变。索引不是加密存储，也不授予读取权限。
+
+同一主进程串行更新、临时文件替换，最多 10000 条；回执重试不重复插入，冲突不覆盖，不按同名项目自动归并。原生结果可附 `link: saved | failed`，与 `opened` 和模型是否收到独立。受保护回滚成功后移除对应迁入记录；断开来源撤销访问但不删除关联。不会扫描旧回执补录或自动重开原会话。增量范围和交付限制见[通用接续文件](context-handoff.md)。
+
 ## 目标发现与安全分发
 
 - `NativeTargets.list()` 仅枚举已注册适配器，不再读取或依赖来源连接列表。不会扫描应用目录、读取会话正文或凭据、新建来源连接。

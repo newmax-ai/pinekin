@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer, type Server } from 'node:net'
 import { NewMaxTarget } from '../src/main/newmax-target'
+import { ConversationLinks, sessionKey } from '../src/main/conversation-links'
 import type { SourceTransfer } from '../src/main/source-transfer'
 
 vi.mock('node:net', async importOriginal => {
@@ -59,7 +60,7 @@ beforeEach(async () => {
   await new Promise<void>(resolve => server.listen(socketPath, resolve)); await chmod(socketPath, 0o600)
   await writeFile(join(dataPath, 'native-transfer.json'), JSON.stringify({ protocol: 'newmax.native-transfer', version: 1,
     appVersion: '1.1.22', dataPath, socketPath, instanceId, token: 'a'.repeat(64) }), { mode: 0o600 })
-  target = new NewMaxTarget({ storePath: join(root, 'pinekin'), defaultDataPath: dataPath, chooseDirectory: async () => dataPath })
+  target = new NewMaxTarget({ storePath: join(root, 'pinekin'), links: new ConversationLinks(join(root, 'pinekin')), defaultDataPath: dataPath, chooseDirectory: async () => dataPath })
 })
 afterEach(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
@@ -78,6 +79,16 @@ async function configure() {
     expect(config).toContain(dataPath)
     expect(config).not.toContain('a'.repeat(64))
     expect(calls.every(action => action === 'capabilities')).toBe(true)
+  })
+  it('回读后按数据位置和会话 ID 记录 NewMax 关联，回滚后清除', async () => {
+    await configure()
+    const links = new ConversationLinks(join(root, 'pinekin'))
+    const result = await target.continue('entry', { ...transfer, sessionKey: 'f'.repeat(64) }, async () => {})
+    const key = sessionKey('newmax', join(dataPath, 'newmax.db'), result.threadId)
+    expect(result.link).toBe('saved')
+    expect(await links.incoming(key)).toMatchObject({ receipt: result.receipt, count: 2 })
+    await target.rollback(result.receipt)
+    expect(await links.incoming(key)).toBeUndefined()
   })
   it('完整文本预演、复核来源、提交、回读、再打开；正文不发给渲染进程', async () => {
     await configure(); calls.length = 0

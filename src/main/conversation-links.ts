@@ -1,0 +1,114 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { lstat, open, rename, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { sourceSchema, type BrowsableSource } from '../core/sources'
+import type { HandoffInput } from '../core/handoff'
+import type { SourceTransfer } from './source-transfer'
+
+const key = z.string().regex(/^[a-f0-9]{64}$/)
+const linkSchema = z.strictObject({
+  conversationId: z.uuid(), receipt: z.uuid(), from: sourceSchema, to: z.enum(['codex', 'newmax']),
+  origin: key, target: key, count: z.number().int().positive().max(100_000), digest: key,
+})
+type Link = z.infer<typeof linkSchema>
+const storeSchema = z.strictObject({ version: z.literal(1), links: z.array(linkSchema).max(10_000) })
+const conflict = '本地会话关联冲突，未覆盖原记录。'
+
+/** 只在主进程从已授权条目或目标回执计算。不同数据位置的同名、同 ID 会话不合并。 */
+export function sessionKey(app: BrowsableSource, location: string, nativeId: string) {
+  return createHash('sha256').update(JSON.stringify([app, location, nativeId])).digest('hex')
+}
+function digest(messages: HandoffInput['messages'], count: number) {
+  const hash = createHash('sha256')
+  for (let i = 0; i < count; i++) hash.update(JSON.stringify([messages[i].role, messages[i].content])).update('\n')
+  return hash.digest('hex')
+}
+
+/** 一个主进程共享一个实例；索引不是授权凭据，也不保存历史正文。 */
+export class ConversationLinks {
+  private readonly path: string
+  private pending = Promise.resolve()
+  constructor(root: string) { this.path = join(root, 'conversation-links.json') }
+
+  private async read(): Promise<Link[]> {
+    try {
+      const before = await lstat(this.path)
+      if (!before.isFile()) throw new Error('关联索引不是普通文件。')
+      const handle = await open(this.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      try {
+        const stat = await handle.stat()
+        if (!stat.isFile() || stat.ino !== before.ino || stat.dev !== before.dev || stat.size > 8 * 1024 * 1024) throw new Error('关联索引已变化或超限。')
+        const { links } = storeSchema.parse(JSON.parse(await handle.readFile('utf8')))
+        const targets = new Set<string>(), receipts = new Set<string>(), conversations = new Map<string, string>()
+        for (const link of links) {
+          const receipt = `${link.to}:${link.receipt}`
+          if (targets.has(link.target) || receipts.has(receipt) || link.origin === link.target) throw new Error(conflict)
+          targets.add(link.target); receipts.add(receipt)
+          for (const endpoint of [link.origin, link.target]) {
+            if (conversations.has(endpoint) && conversations.get(endpoint) !== link.conversationId) throw new Error(conflict)
+            conversations.set(endpoint, link.conversationId)
+          }
+        }
+        return links
+      } finally { await handle.close() }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error }
+  }
+  private mutate<T>(change: (links: Link[]) => T): Promise<T> {
+    const operation = this.pending.then(async () => {
+      const links = await this.read(), before = links.length
+      const result = change(links)
+      if (links.length !== before) {
+        const temporary = `${this.path}.${randomUUID()}.tmp`
+        const text = JSON.stringify(storeSchema.parse({ version: 1, links }))
+        await writeFile(temporary, text, { flag: 'wx', mode: 0o600 })
+        try { await rename(temporary, this.path) } finally { await rm(temporary, { force: true }) }
+      }
+      return result
+    })
+    this.pending = operation.then(() => {}, () => {})
+    return operation
+  }
+  record(input: SourceTransfer, to: Link['to'], target: string, receipt: string) {
+    return this.mutate(links => {
+      const origin = key.parse(input.sessionKey), count = input.messages.length
+      const previous = links.find(item => item.to === to && item.receipt === receipt)
+      const fingerprint = digest(input.messages, count)
+      if (previous) {
+        if (previous.origin !== origin || previous.target !== target || previous.from !== input.source || previous.digest !== fingerprint || previous.count !== count) throw new Error(conflict)
+        return previous.conversationId
+      }
+      if (target === origin || links.some(item => item.target === target || item.origin === target)) throw new Error(conflict)
+      const conversationId = links.find(item => item.target === origin || item.origin === origin)?.conversationId ?? randomUUID()
+      links.push({ conversationId, receipt, origin, target, from: input.source, to, count, digest: fingerprint })
+      return conversationId
+    })
+  }
+  // 原生事务已经完成，索引故障不能把已创建的目标误报为创建失败。
+  async track(input: SourceTransfer, to: Link['to'], location: string, nativeId: string, receipt: string) {
+    try {
+      await this.record(input, to, sessionKey(to, location, nativeId), receipt)
+      return 'saved' as const
+    } catch { return 'failed' as const }
+  }
+  remove(to: Link['to'], receipt: string) {
+    return this.mutate(links => {
+      const i = links.findIndex(item => item.to === to && item.receipt === receipt)
+      if (i >= 0) links.splice(i, 1)
+    })
+  }
+  async incoming(target: string) {
+    await this.pending
+    return (await this.read()).find(item => item.target === target)
+  }
+  async delta(input: HandoffInput & { sessionKey?: string }) {
+    const link = input.sessionKey && await this.incoming(input.sessionKey)
+    if (!link || link.to !== input.source) throw new Error('没有可用的迁移关联，请重新选择会话。')
+    if (input.messages.length < link.count || digest(input.messages, link.count) !== link.digest) {
+      throw new Error('迁入的历史已变化或不完整，无法确定新增范围。请检查原文或另行保存完整接续文件。')
+    }
+    if (input.messages.length === link.count) throw new Error('迁移后没有新增的可读文本。')
+    return { ...input, title: '迁移后新增文本', messages: input.messages.slice(link.count), baseline: link.count }
+  }
+}

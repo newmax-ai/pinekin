@@ -10,12 +10,14 @@ import { buildCodexRollout, verifyCodexThread } from './codex-target-format'
 import { codexVersion, readCodexThread } from './codex-target-runtime'
 import { checkCodexProject, type CodexProject } from './codex-project'
 import type { SourceTransfer } from './source-transfer'
+import type { ConversationLinks } from './conversation-links'
 
 const configSchema = z.strictObject({ binary: z.string().min(1).max(4096), home: z.string().min(1).max(4096) })
 const receiptSchema = z.strictObject({ id: z.uuid(), threadId: z.uuid(), path: z.string().max(4096), home: z.string().max(4096),
   digest: z.string().regex(/^[a-f0-9]{64}$/), version: z.string(), messageCount: z.number().int().positive(), state: z.enum(['prepared', 'created', 'rolled-back']) })
 type Receipt = z.infer<typeof receiptSchema>
 interface Dependencies {
+  links?: ConversationLinks
   version(binary: string, root: string): Promise<string>
   verify(binary: string, root: string, id: string, transfer: SourceTransfer, cwd?: string): Promise<void>
   handler(url: string): Promise<string>
@@ -65,7 +67,7 @@ export class CodexTarget {
   private busy = false
   private readonly store: string
   constructor(private readonly data: string, private readonly deps: Dependencies) { this.store = join(data, 'codex-transfers') }
-  static create(data: string, system: Pick<Dependencies, 'handler' | 'openExternal' | 'applicationBinary'>) {
+  static create(data: string, system: Pick<Dependencies, 'handler' | 'openExternal' | 'applicationBinary' | 'links'>) {
     return new CodexTarget(data, { ...system, version: codexVersion,
       verify: async (binary, root, id, transfer, cwd) => { verifyCodexThread(await readCodexThread(binary, root, id), id, transfer.messages, cwd) } })
   }
@@ -96,8 +98,9 @@ export class CodexTarget {
       await save(join(this.data, 'codex-target.json'), config)
     } finally { this.busy = false }
   }
-  private async requestOpen(receipt: Receipt, status: 'created' | 'existing'): Promise<CodexTransferResult> {
-    const result = { status, receipt: receipt.id, threadId: receipt.threadId, app: 'Codex' as const, messageCount: receipt.messageCount }
+  private async requestOpen(receipt: Receipt, status: 'created' | 'existing', transfer: SourceTransfer): Promise<CodexTransferResult> {
+    const link = await this.deps.links?.track(transfer, 'codex', receipt.path, receipt.threadId, receipt.id)
+    const result = { status, receipt: receipt.id, threadId: receipt.threadId, app: 'Codex' as const, messageCount: receipt.messageCount, link }
     try { await this.deps.openExternal(`codex://threads/${receipt.threadId}`); return { ...result, opened: true } }
     catch (error) { return { ...result, opened: false, error: error instanceof Error ? error.message : '系统未能打开 Codex' } }
   }
@@ -130,7 +133,7 @@ export class CodexTarget {
             if (project && meta.payload.cwd !== project.path) throw new Error('目标会话的工作目录已变化，不能自动打开到其他项目。')
             if (receipt.state === 'prepared' && hash(text) !== receipt.digest) throw new Error('上次创建未完成且目标已变化，请人工检查。')
             await validate()
-            return await this.requestOpen(receipt, 'existing')
+            return await this.requestOpen(receipt, 'existing', transfer)
           } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
         }
       }
@@ -171,7 +174,7 @@ export class CodexTarget {
         if (published && hash(await bounded(destination)) === receipt.digest) await unlink(destination)
         throw error
       } finally { await rm(temporary, { force: true }) }
-      return await this.requestOpen(receipt, 'created')
+      return await this.requestOpen(receipt, 'created', transfer)
     } finally {
       this.busy = false
       if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => {})
@@ -189,12 +192,13 @@ export class CodexTarget {
       const config = configSchema.parse(await optionalJson(join(this.data, 'codex-target.json')))
       const path = join(this.store, id, 'receipt.json'), receipt = receiptSchema.parse(await optionalJson(path))
       this.checkReceipt(receipt, config.home)
-      if (receipt.state === 'rolled-back') return
+      if (receipt.state === 'rolled-back') return await this.deps.links?.remove('codex', id)
       await ordinary(config.home, true)
       if (hash(await bounded(receipt.path)) !== receipt.digest) throw new Error('目标会话已变化，可能已继续对话；为保留新内容，不自动撤销。')
       assertAllowed()
       await unlink(receipt.path)
       receipt.state = 'rolled-back'; await save(path, receipt)
+      await this.deps.links?.remove('codex', id)
     } finally { this.busy = false }
   }
 }

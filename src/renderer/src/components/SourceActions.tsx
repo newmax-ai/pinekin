@@ -134,7 +134,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
       : event.key === 'ArrowDown' ? (index + 1) % items.length : event.key === 'ArrowUp' ? (index + items.length - 1) % items.length : undefined
     if (next !== undefined) { event.preventDefault(); items[next]?.focus() }
   }
-  async function run(kind: 'open' | 'copy' | 'export' | 'handoff-copy' | 'handoff-save') {
+  async function run(kind: 'open' | 'copy' | 'export' | 'handoff-copy' | 'handoff-save' | 'delta-save') {
     if (pending.current.has(entryId) || disabled) return
     const id = entryId, requestEpoch = fileEpoch.current
     const active = () => alive.current && currentId.current === id && !currentDisabled.current && requestEpoch === fileEpoch.current
@@ -143,9 +143,10 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
     let token: string | undefined
     try {
       let text: string | undefined
-      if (kind === 'handoff-copy' || kind === 'handoff-save') {
-        if (!api?.prepareHandoffFile || !api.deliverHandoffFile || !api.discardHandoffFile) throw new Error(handoffUnavailable)
-        const prepared = await api.prepareHandoffFile(id)
+      if (kind === 'handoff-copy' || kind === 'handoff-save' || kind === 'delta-save') {
+        const prepare = kind === 'delta-save' ? api?.prepareDeltaFile : api?.prepareHandoffFile
+        if (!prepare || !api?.deliverHandoffFile || !api.discardHandoffFile) throw new Error(handoffUnavailable)
+        const prepared = await prepare(id)
         token = prepared.token
         if (!active()) return
         fileToken.current = token
@@ -153,7 +154,7 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
         if (result.status === 'file-copied') {
           text = '文件已复制'
           if (active() && kind === 'handoff-copy') setCopied({ id })
-        } else if (result.status === 'exported') text = '文件已保存'
+        } else if (result.status === 'exported') text = kind === 'delta-save' ? '迁移后新增文本已保存，未发送到其他 App。' : '文件已保存'
       } else if (kind === 'open') {
         if (!api || !capability?.value?.original.available) return
         const result = await api.openOriginal(id)
@@ -193,6 +194,8 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
       <div className="source-actions-menu-separator" role="separator" />
       <div role="group" aria-label="接续与迁移">
         <button role="menuitem" disabled={!api || !hasMessages} onClick={() => void run('handoff-save')}><DesignIcon name="download" size={16} />保存完整接续文件</button>
+        {capability?.value?.canExportDelta && api?.prepareDeltaFile && <button role="menuitem" disabled={!hasMessages} onClick={() => void run('delta-save')}
+          title="只保存自原生迁移以来新增的可读消息，重复保存不会跳过上次导出的内容"><DesignIcon name="download" size={16} />保存迁移后新增文本</button>}
         {showNativeTargets && (api?.continueInTarget || api?.continueInCodex) && <button role="menuitem" disabled={!hasMessages} onClick={() => chooseTarget('continue')}><DesignIcon name="history" size={16} />原生历史迁移（高级）</button>}
       </div>
       <div className="source-actions-menu-separator" role="separator" />
@@ -213,9 +216,10 @@ export function SourceActions({ entryId, content, disabled = false, snapshotNoti
       onComplete={result => {
         if (currentId.current === entryId && targetEpoch.current === epoch) {
           closeTarget()
-          setFeedback({ id: entryId, error: !result.opened,
-            text: result.opened ? `${result.status === 'existing' ? '已复用' : '已创建并核验'} ${result.messageCount} 条文本历史，已请求 ${result.app} 打开。`
-              : `已创建 ${result.messageCount} 条文本历史，但未能打开 ${result.app}：${result.error}。再次接续可重试，不会重复创建。` })
+          const text = result.opened ? `${result.status === 'existing' ? '已复用' : '已创建并核验'} ${result.messageCount} 条文本历史，已请求 ${result.app} 打开。`
+            : `${result.status === 'existing' ? '已复用' : '已创建'} ${result.messageCount} 条文本历史，但未能打开 ${result.app}：${result.error ?? '未确认打开'}。再次接续可重试，不会重复创建。`
+          const link = result.link === 'saved' ? '已在本机关联会话。' : result.link === 'failed' ? '本地关联未保存，无法识别新增文本。' : ''
+          setFeedback({ id: entryId, error: !result.opened || result.link === 'failed', text: text + link })
         }
       }} />}</DsDialogPresence>
     {!onFeedbackChange && <Toast message={toast} className="source-actions-feedback" />}

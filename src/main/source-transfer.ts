@@ -9,6 +9,7 @@ export interface TransferPage {
   warnings?: string[]
 }
 export interface SourceTransfer {
+  sessionKey?: string
   title: string; source: BrowsableSource; snapshot: string; messages: Message[]
   warnings?: string[]; sourceMessageCount?: number
 }

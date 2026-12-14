@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { HandoffService } from '../src/main/handoff-service'
+import { SourceActions } from '../src/main/source-actions'
+import { codexMessage } from './fixtures/codex'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { CodexTarget } from '../src/main/codex-target'
+import { ConversationLinks, sessionKey } from '../src/main/conversation-links'
+import { SourceBrowser } from '../src/main/source-browser'
 import type { SourceTransfer } from '../src/main/source-transfer'
 
 const roots: string[] = []
@@ -16,12 +21,52 @@ async function setup() {
   const version = vi.fn().mockResolvedValue('0.163.0')
   const verify = vi.fn().mockResolvedValue(undefined)
   const handler = vi.fn().mockResolvedValue('Codex'), openExternal = vi.fn().mockResolvedValue(undefined)
-  const service = new CodexTarget(data, { version, verify, handler, openExternal })
+  const service = new CodexTarget(data, { version, verify, handler, openExternal, links: new ConversationLinks(data) })
   await service.configure(binary, home)
   return { root, home, binary, data, version, verify, handler, openExternal, service }
 }
 // 原生写入协议仍限定 macOS/POSIX；Windows 的拒绝且无副作用由 codex-target-rpc.test.ts 覆盖。
 describe.runIf(process.platform === 'darwin')('Codex 目标写入事务', () => {
+  it('真实合成日志能作为来源定位迁移基线，打开失败不影响关联，撤销后清除', async () => {
+    const s = await setup(), links = new ConversationLinks(s.data)
+    s.openExternal.mockRejectedValueOnce(new Error('未打开'))
+    const input = { ...transfer, sessionKey: sessionKey('newmax', '/test/newmax.db', 'a') }
+    const result = await s.service.continue(entryId, input)
+    expect(result).toMatchObject({ opened: false, link: 'saved' })
+    const browser = new SourceBrowser(s.data)
+    const connection = await browser.connect('codex', join(s.home, 'sessions'))
+    await browser.waitForScan(connection.id)
+    const [entry] = (await browser.page({})).items
+    const loaded = await browser.transfer(entry.id)
+    expect(await links.incoming(loaded.sessionKey!)).toMatchObject({ receipt: result.receipt })
+    await expect(links.delta(loaded)).rejects.toThrow('没有新增')
+    expect(await s.service.continue(entryId, input)).toMatchObject({ status: 'existing', link: 'saved' })
+    await s.service.rollback(result.receipt)
+    expect(await links.incoming(loaded.sessionKey!)).toBeUndefined()
+  })
+  it('合成目标追加新轮次后从菜单能力检查到导出只含新增，拒绝撤销时仍保留关联', async () => {
+    const s = await setup(), links = new ConversationLinks(s.data)
+    const result = await s.service.continue(entryId, { ...transfer, sessionKey: 'a'.repeat(64) })
+    const receipt = JSON.parse(await readFile(join(s.data, 'codex-transfers', result.receipt, 'receipt.json'), 'utf8'))
+    await appendFile(receipt.path, [codexMessage('user', [{ type: 'input_text', text: '下一步' }]),
+      codexMessage('assistant', [{ type: 'output_text', text: '继续往返' }])].map(m => JSON.stringify(m)).join('\n') + '\n')
+    await expect(s.service.rollback(result.receipt)).rejects.toThrow('已变化')
+    const browser = new SourceBrowser(s.data)
+    const connection = await browser.connect('codex', join(s.home, 'sessions'))
+    await browser.waitForScan(connection.id)
+    const [entry] = (await browser.page({})).items
+    const getEntry = (id: string) => browser.getEntry(id)
+    const capabilities = new SourceActions({ getEntry, handler: s.handler, openExternal: s.openExternal,
+      canExportDelta: async item => !!await links.incoming(browser.sessionKeyFor(item)) })
+    expect((await capabilities.inspect(entry.id)).canExportDelta).toBe(true)
+    const save = vi.fn(async (_text: string) => true)
+    const files = new HandoffService({ getEntry, links, save, transfer: (id, guard) => browser.transfer(id, guard), copyFile: vi.fn() })
+    await files.deliver((await files.prepareDelta(entry.id)).token, 'export')
+    const text = save.mock.calls[0][0]
+    expect(text.split('\n### ').slice(1).map(section => section.trim())).toEqual([
+      'm3 · user\n\n"下一步"', 'm4 · assistant\n\n"继续往返"',
+    ])
+  })
   it('验证程序必须对应系统深链实际关联的 App，不能拿另一版 CLI 自证兼容', async () => {
     const s = await setup()
     const bound = new CodexTarget(s.data, { version: s.version, verify: s.verify, handler: s.handler, openExternal: s.openExternal,

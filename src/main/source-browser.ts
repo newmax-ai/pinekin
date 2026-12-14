@@ -3,6 +3,8 @@ import { constants, type Stats } from 'node:fs'
 import { lstat, mkdir, open, opendir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { readSourceDatabase } from './source-sqlite'
+import { sessionKey } from './conversation-links'
+import type { SourceTransfer } from './source-transfer'
 import { sourceReadWindow } from './source-read-window'
 import { sourceReadCursorSchema, type SourceReadCursor, type SourceReadWindow } from '../core/sources'
 import { setImmediate } from 'node:timers/promises'
@@ -530,13 +532,18 @@ export class SourceBrowser {
     }
     throw new Error('来源会话不存在、已过滤或已断开，请重新选择。')
   }
+  sessionKeyFor(entry: SourceEntry) {
+    const current = this.states.get(entry.connectionId)?.entries.get(entry.id)
+    if (!current || current.summary.sourceSessionId !== entry.sourceSessionId) throw new Error('来源会话已变化或断开。')
+    return sessionKey(entry.source, current.path, entry.sourceSessionId ?? entry.id)
+  }
   /** 目标接续专用：读取完整文本且保留长消息内的空白，不复用 renderer 当前片段。 */
-  async transfer(rawId: string, assertAllowed = () => {}) {
+  async transfer(rawId: string, assertAllowed = () => {}): Promise<SourceTransfer> {
     const { collectSourceTransfer } = await import('./source-transfer')
     const id = entryIdSchema.parse(rawId)
     const original = await this.getEntry(id)
     if (original.kind && original.kind !== 'conversation') throw new Error('仅支持普通主会话的文本接续。')
-    return collectSourceTransfer(async cursor => {
+    const transfer = await collectSourceTransfer(async cursor => {
       const content = await this.read(id, cursor)
       const window = content.window
       if (!window) throw new Error('来源未提供完整读取边界。')
@@ -556,6 +563,7 @@ export class SourceBrowser {
       return { title: content.session.title, source: original.source, snapshot: window.snapshot, totalMessages: window.totalMessages,
         offset: window.offset, textOffset: window.textOffset, fragments, next: window.next, warnings: content.warnings }
     }, assertAllowed)
+    return { ...transfer, sessionKey: this.sessionKeyFor(original) }
   }
   /** 仍有待读旧文件的连接中最新的那个修改时间；比它更旧的已加载条目暂不展示，保证列表是完整的最近一段。 */
   private horizon(selected: State[]) {

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, clipboard, ClipboardItem, shell, type IpcMainInvokeEvent } from 'electron'
 import { join, dirname } from 'node:path'
 import { SourceActions } from './source-actions'
+import { ConversationLinks } from './conversation-links'
 import { CodexTarget } from './codex-target'
 import { registerCodexTargetIpc } from './codex-target-ipc'
 import { NativeTargets, nativeAdaptersForPlatform } from './native-targets'
@@ -113,7 +114,9 @@ else {
       }
       return app.getApplicationNameForProtocol(url)
     }
+    const links = new ConversationLinks(app.getPath('userData'))
     const codexTarget = CodexTarget.create(app.getPath('userData'), {
+      links,
       handler: applicationHandler, openExternal: url => shell.openExternal(url),
       applicationBinary: async () => (await codexApplication()).binary,
     })
@@ -150,6 +153,7 @@ else {
       configured: () => codexTarget.configured(), source: sourceBrowser, projects: codexProjects,
     })
     const newmaxTarget = new NewMaxTarget({
+      links,
       storePath: app.getPath('userData'), defaultDataPath: process.env.NEWMAX_USER_DATA_DIR || join(app.getPath('home'), '.newmax'),
       chooseDirectory: async () => {
         const result = await dialog.showOpenDialog(window!, { title: '选择支持正式接续接口的 NewMax 数据目录',
@@ -165,6 +169,7 @@ else {
       handle: (channel, handler) => { ipcMain.handle(channel, handler) }, assertSender, targets: nativeTargets,
     })
     handoffService = new HandoffService({
+      links,
       getEntry: id => sourceBrowser.getEntry(id),
       transfer: (id, guard) => sourceBrowser.transfer(id, guard),
       copyFile: (text, guard) => copyHandoffFile(text, join(app.getPath('userData'), 'clipboard-handoffs'),
@@ -176,6 +181,7 @@ else {
     })
     registerHandoffIpc<IpcMainInvokeEvent>({ handle: (channel, handler) => { ipcMain.handle(channel, handler) }, assertSender, service: handoffService })
     const sourceActions = new SourceActions({
+      canExportDelta: async entry => !!await links.incoming(sourceBrowser.sessionKeyFor(entry)),
       getEntry: id => sourceBrowser.getEntry(id),
       handler: applicationHandler,
       openExternal: url => shell.openExternal(url),

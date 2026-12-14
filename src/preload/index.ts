@@ -16,6 +16,7 @@ const api: StaitheAPI = {
   },
   sourceActions: {
     prepareHandoffFile: id => ipcRenderer.invoke('pinekin:handoff-file-prepare', id),
+    prepareDeltaFile: id => ipcRenderer.invoke('pinekin:handoff-file-prepare-delta', id),
     deliverHandoffFile: (token, action) => ipcRenderer.invoke('pinekin:handoff-file-deliver', token, action),
     discardHandoffFile: token => ipcRenderer.invoke('pinekin:handoff-file-discard', token),
     inspect: id => ipcRenderer.invoke('pinekin:source-actions-inspect', id),

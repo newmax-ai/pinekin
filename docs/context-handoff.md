@@ -1,6 +1,6 @@
 # 通用接续文件
 
-更新：2026-10-23。
+更新：2026-12-14。
 
 ## 产品边界
 
@@ -11,6 +11,12 @@ macOS 默认路径为 **选择来源会话 → 点击「复制接续文件」→
 「更多 → 保存完整接续文件」使用系统保存框导出同一种完整通用 Markdown，适用于手动上传或拖入文件；Windows／Linux 页头主按钮复用该流程。原会话打开（Windows 上 Codex 因尚未验证而标为不可用并隐藏；NewMax 需先通过注册表应用身份校验）、当前片段复制／导出和旧档案入口保留；Codex／NewMax 原生迁移仍在「更多 → 原生历史迁移（高级）」中独立提供，能力边界不变，确认没有已接入目标时隐藏迁移与目标设置入口。
 
 文件是可核对的文本上下文，不是智能摘要、原生恢复或已核实的任务简报；附件、工具结果、运行状态、模型配置与权限不迁移。引用分隔和安全说明不构成任意提示注入防护保证。目标未真正接收文件之前，不宣称已接续。
+
+## 迁移后新增文本（手动带回）
+
+原生迁移至 Codex 或 NewMax 后，主进程用已核验的目标位置和会话 ID 保存本机关联。重新授权目标为来源并刷新，只有匹配的目标条目才在操作能力中返回 `canExportDelta: true`。这表示有迁入基线，不代表已有新增消息。点击「更多 → 保存迁移后新增文本」时重新读取当前条目，按角色、原文、顺序核对前 N 条的 SHA-256 指纹，匹配才导出余下文本。缺少关联、历史改写、缩短或无新增均停止，不回退成全量。移动日志、改数据位置或共享库别名不匹配时不猜测身份。
+
+文件仍使用 `pinekin.handoff` v2，新增范围 `coverage.scope = after-migration`，`baseline` 为省略条数，编号从 m(N+1) 开始。使用固定标题避免原首问泄露。保存不代表对方收到，不推进检查点；每次均从迁入时计算。普通完整文件与剪贴板操作不创建关联。详见[执行计划](conversation-relay.md)。
 
 ## 与导出聊天记录的区别
 
@@ -79,6 +85,7 @@ macOS 默认路径为 **选择来源会话 → 点击「复制接续文件」→
 | 方法 | 通道 | 参数 |
 | --- | --- | --- |
 | `prepareHandoffFile` | `pinekin:handoff-file-prepare` | 来源 opaque ID |
+| `prepareDeltaFile` | `pinekin:handoff-file-prepare-delta` | 已关联的目标作为来源的 opaque ID；不接受自定起点或路径 |
 | `deliverHandoffFile` | `pinekin:handoff-file-deliver` | UUID + `copy-file / export` |
 | `discardHandoffFile` | `pinekin:handoff-file-discard` | UUID |
 

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { entryIdSchema } from '../core/sources'
+import type { ConversationLinks } from './conversation-links'
 import { buildHandoff, handoffActionSchema, type HandoffDelivery, type HandoffInput, type PreparedHandoff } from '../core/handoff'
 
 interface Dependencies {
   getEntry(id: string): Promise<unknown>
-  transfer(id: string, assertAllowed: () => void): Promise<HandoffInput>
+  transfer(id: string, assertAllowed: () => void): Promise<HandoffInput & { sessionKey?: string }>
+  links?: Pick<ConversationLinks, 'delta'>
   copyFile(text: string, assertAllowed: () => Promise<void>): Promise<void>
   save(text: string, assertAllowed: () => Promise<void>): Promise<boolean>
   now?(): number
@@ -31,7 +33,9 @@ export class HandoffService {
     await this.deps.getEntry(id)
     guard()
   }
-  async prepare(rawId: unknown, assertAllowed = () => {}): Promise<PreparedHandoff> {
+  prepare(rawId: unknown, assertAllowed = () => {}) { return this.prepareFile(rawId, assertAllowed, false) }
+  prepareDelta(rawId: unknown, assertAllowed = () => {}) { return this.prepareFile(rawId, assertAllowed, true) }
+  private async prepareFile(rawId: unknown, assertAllowed: () => void, delta: boolean): Promise<PreparedHandoff> {
     const id = entryIdSchema.parse(rawId)
     if (this.preparing || this.delivering) throw new Error('正在准备或交付接续文件，请稍候。')
     this.preparing = true
@@ -40,7 +44,9 @@ export class HandoffService {
     try {
       this.prune()
       await this.authorized(id, guard)
-      const input = await this.deps.transfer(id, guard)
+      const transfer = await this.deps.transfer(id, guard)
+      const input = delta ? await this.deps.links?.delta(transfer) : transfer
+      if (!input) throw new Error('本机尚未支持迁移后新增文本。')
       await this.authorized(id, guard)
       const created = this.now()
       const result = buildHandoff(input, { entryId: id, createdAt: new Date(created).toISOString() })

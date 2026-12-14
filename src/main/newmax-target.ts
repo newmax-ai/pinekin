@@ -6,6 +6,7 @@ import { join, isAbsolute } from 'node:path'
 import { z } from 'zod'
 import type { CodexProjectList, CodexProjectPreview, CodexSetupMode, NativeTargetPreview, NativeTransferResult } from '../core/source-actions'
 import type { SourceTransfer } from './source-transfer'
+import type { ConversationLinks } from './conversation-links'
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const digest = (messages: SourceTransfer['messages']) => hash(messages.map(({ role, content }) => ({ role, content })))
@@ -100,7 +101,7 @@ export class NewMaxTarget {
   private readonly candidates = new Map<string, { endpoint: Endpoint; expires: number }>()
   private readonly projects = new Map<string, Project>()
   private working = false
-  constructor(private readonly options: { storePath: string; defaultDataPath: string; chooseDirectory(): Promise<string | null>; now?: () => number }) {}
+  constructor(private readonly options: { links?: ConversationLinks; storePath: string; defaultDataPath: string; chooseDirectory(): Promise<string | null>; now?: () => number }) {}
   private now() { return this.options.now?.() ?? Date.now() }
   private get configPath() { return join(this.options.storePath, 'newmax-target.json') }
   private async configuration() { const raw = await optionalJson(this.configPath); return raw === undefined ? undefined : configSchema.parse(raw) }
@@ -194,10 +195,12 @@ export class NewMaxTarget {
       await save(join(this.options.storePath, 'newmax-transfer-receipts', `${record.requestId}.json`), record)
       const read = readSchema.parse(await requestNewMax(endpoint, { action: 'read', receipt: record.requestId })); check(read)
       await assertSource(); assertAllowed(); sameEndpoint(endpoint, await this.selected()); assertAllowed()
+      const link = await this.options.links?.track(transfer, 'newmax', join(endpoint.dataPath, 'newmax.db'), read.conversationId, read.receipt)
+      assertAllowed()
       let opened: { opened: boolean; error?: string }
       try { opened = z.object({ opened: z.boolean(), error: z.string().max(4096).optional() }).parse(await requestNewMax(endpoint, { action: 'open', receipt: record.requestId })); assertAllowed() }
       catch (error) { opened = { opened: false, error: error instanceof Error ? error.message : '目标打开失败' } }
-      return { app: 'NewMax', status: committed.status, receipt: record.requestId, threadId: committed.conversationId, messageCount: committed.messageCount, ...opened }
+      return { app: 'NewMax', link, status: committed.status, receipt: record.requestId, threadId: committed.conversationId, messageCount: committed.messageCount, ...opened }
     } finally { this.working = false }
   }
   async rollback(receipt: string, assertAllowed = () => {}) {
@@ -207,6 +210,7 @@ export class NewMaxTarget {
     const record = recordSchema.parse(raw), endpoint = await this.selected(); assertAllowed()
     if (record.requestId !== receipt || endpoint.dataPath !== record.dataPath) throw new Error('回执不属于当前 NewMax 目标')
     const result = z.object({ rolledBack: z.literal(true) }).parse(await requestNewMax(endpoint, { action: 'rollback', receipt })); assertAllowed()
+    await this.options.links?.remove('newmax', receipt)
     return result
   }
 }

@@ -15,11 +15,13 @@ export interface SourceNativeTarget {
   available?: boolean; reason?: string; destinationKind?: 'folder' | 'workspace'
 }
 export interface SourceActionCapabilities {
+  canExportDelta?: boolean
   original: SourceActionAvailability
   // 仅已注册原生目标；是否可创建由 available 明确说明，不由来源连接推断。
   targets: SourceNativeTarget[]
 }
 export interface NativeTransferResult {
+  link?: 'saved' | 'failed'
   status: 'created' | 'existing'; receipt: string; threadId: string; app: string; messageCount: number; opened: boolean; error?: string
 }
 export interface CodexTransferResult extends NativeTransferResult { app: 'Codex' }

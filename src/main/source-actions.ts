@@ -3,6 +3,7 @@ import type { SourceActionAvailability, SourceActionCapabilities } from '../core
 
 interface Dependencies {
   getEntry(id: string): Promise<SourceEntry>
+  canExportDelta?(entry: SourceEntry): Promise<boolean>
   handler(url: string): Promise<string>
   openExternal(url: string): Promise<void>
   targets?(): Promise<SourceActionCapabilities['targets']>
@@ -41,7 +42,8 @@ export class SourceActions {
   async inspect(rawId: string): Promise<SourceActionCapabilities> {
     const entry = await this.deps.getEntry(entryIdSchema.parse(rawId))
     const { state } = await this.inspectOriginal(entry)
-    return { original: state, targets: await this.deps.targets?.() ?? [] }
+    const canExportDelta = (entry.source === 'codex' || entry.source === 'newmax') && await this.deps.canExportDelta?.(entry).catch(() => false)
+    return { original: state, targets: await this.deps.targets?.() ?? [], ...(canExportDelta ? { canExportDelta } : {}) }
   }
   async openOriginal(rawId: string, assertAllowed = () => {}): Promise<{ status: 'requested'; app: string }> {
     const id = entryIdSchema.parse(rawId)
